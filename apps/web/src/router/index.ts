@@ -29,15 +29,23 @@ const routes: RouteRecordRaw[] = [
     component: MainLayout,
     children: [
       { path: '', name: 'home', component: () => import('../views/HomeView.vue') },
-      { path: 'ideas', name: 'ideas', component: () => import('../views/IdeasView.vue') },
-      // 任务页已并入「工作台」的任务大 tab：旧菜单/书签统一跳过去（子 tab 用 ttab 带给内嵌视图）
-      // 我的日程已上提为工作台第一个大 tab：/tasks?tab=myday → /reports?tab=myschedule，其余子页继续映射进任务 tab
-      { path: 'tasks', redirect: (to) => (to.query.tab === 'myday'
-        ? { name: 'reports', query: { tab: 'myschedule' } }
-        : { name: 'reports', query: { ...to.query, tab: 'task', ttab: to.query.tab } }) },
-      // 灵感页并入工作台「灵感」tab
-      { path: 'ideas', redirect: { name: 'reports', query: { tab: 'ideas' } } },
-      { path: 'board', redirect: { name: 'reports', query: { tab: 'task', ttab: 'board' } } },
+      // 任务升为一级菜单（W2）；旧 myday 仍指到「我的工作 · 日程」
+      {
+        path: 'tasks',
+        name: 'tasks',
+        component: () => import('../views/TasksView.vue'),
+        beforeEnter: (to) => {
+          if (to.query.tab === 'myday') {
+            return { name: 'reports', query: { tab: 'myschedule' } };
+          }
+          return true;
+        },
+      },
+      // W3：待办收件箱；旧工作台 ?tab=review 跳转至此
+      { path: 'inbox', name: 'inbox', component: () => import('../views/InboxView.vue') },
+      // 灵感保留可达：挂在「我的工作」更多入口，不删功能
+      { path: 'ideas', name: 'ideas', redirect: { name: 'reports', query: { tab: 'ideas' } } },
+      { path: 'board', redirect: { name: 'tasks', query: { tab: 'board' } } },
       { path: 'projects', name: 'projects', component: () => import('../views/ProjectsView.vue') },
       { path: 'projects/:id', name: 'project-detail', component: () => import('../views/ProjectDetailView.vue') },
       // 数据看板：按部门/项目/人员的排行与表格（管理员看全公司，负责人看管辖范围，成员看自己相关）

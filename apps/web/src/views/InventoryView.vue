@@ -2,8 +2,8 @@
   <div class="page">
     <div class="page-head">
       <div class="head-main">
-        <div class="page-title">项目盘点</div>
-        <div class="muted small">服务知识台账：项目形态 / 管理员 / 服务器 / 域名 一眼看全</div>
+        <div class="page-title">资产盘点</div>
+        <div class="muted small">项目盘点 / 服务器台账 / 域名台账 · 服务知识一眼看全（功能未删减）</div>
       </div>
       <div class="stat-row">
         <div class="stat"><span class="stat-n">{{ inventories.length }}</span><span class="stat-k">盘点条目</span></div>

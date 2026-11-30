@@ -106,7 +106,23 @@
       <!-- 重点板块收进 Tab：整页不再一条长瀑布流，一次只看一组内容（Tab 状态写入 URL 可深链） -->
       <el-tabs v-model="activeTab" class="pd-tabs">
         <el-tab-pane name="overview">
-          <template #label>概览</template>
+          <template #label>驾驶舱</template>
+
+      <!-- 本周建议动作（最多 3 条）：用现有健康度/逾期/下一次会议生成，不另造数据 -->
+      <div v-if="cockpitActions.length" class="page-card cockpit-actions">
+        <div class="block-title-row">
+          <span class="block-title">本周建议</span>
+          <el-tag v-if="project.healthLevel" :class="['health-badge', healthLevelClass]" size="small" effect="dark">
+            {{ healthLevelLabel }}
+          </el-tag>
+          <el-button text type="primary" size="small" @click="openAssistantHint">问助手</el-button>
+        </div>
+        <div v-for="(a, i) in cockpitActions" :key="i" class="cockpit-action-row">
+          <span class="cockpit-action-text">{{ a.text }}</span>
+          <el-button size="small" type="primary" plain @click="a.run()">{{ a.btn }}</el-button>
+        </div>
+      </div>
+
       <!-- 即将召开的会议横幅：一进项目就能看到最近一场会议（点击直达会议详情） -->
       <div v-if="nextMeeting" class="page-card next-meeting-banner" @click="openMeeting(nextMeeting.id)">
         <span class="nm-dot"></span>
@@ -413,6 +429,12 @@
             <div v-if="project.description" class="info-desc">{{ project.description }}</div>
             <div v-else class="muted">暂无项目介绍</div>
           </div>
+          <!-- 原「成员实践/培训时间」主 Tab 下沉至此，功能不删 -->
+          <div class="info-block">
+            <div class="block-title">成员实践/培训时间</div>
+            <p class="muted" style="font-size:12px;margin:0 0 8px">只读；成员在「我的工作 → 实践/培训时间」自行调整</p>
+            <ProjectMemberSchedulePanel :members="displayMembers" :owner="project?.owner" />
+          </div>
         </div>
       </div>
         </el-tab-pane>
@@ -426,8 +448,7 @@
       <el-tab-pane name="daily">
         <template #label>项目日报</template>
         <!-- 快速写日报入口：与首页快速日报同一条数据（同日多次提交自动合并），写完本项目日报看板立即可见 -->
-        <div class="page-card report-entry-card">
-          <div class="block-title-row">
+        <div class="page-card report-entry-card">          <div class="block-title-row">
             <span class="block-title">快速写日报</span>
             <span class="muted">写完自动进入下方日报看板与统计，无需跳转其他页面</span>
             <el-button type="primary" size="small" @click="openDailyCompose">＋ 写今日日报</el-button>
@@ -444,12 +465,7 @@
       />
       </el-tab-pane>
 
-      <el-tab-pane name="worktime">
-        <template #label>成员实践/培训时间</template>
-        <!-- 成员实践/培训时间：本项目成员每周固定的项目实践/培训时段（只读；成员自己在「工作管理 → 我的实践/培训时间」调整） -->
-        <ProjectMemberSchedulePanel :members="displayMembers" :owner="project?.owner" />
-      </el-tab-pane>
-
+      <!-- worktime 主 Tab 已并入驾驶舱「项目信息」折叠区；?tab=worktime 深链仍落到驾驶舱 -->
       <el-tab-pane name="tasks">
         <template #label>任务</template>
         <!-- 任务清单：项目下全部任务（含看板列与列表任务），点击行查看详情 -->
@@ -1230,11 +1246,13 @@ const auth = useAuthStore();
 
 const project = ref<any>(null);
 // 重点板块改由 Tab 分组展示；Tab 状态写入 ?tab= 便于深链（首页/消息里的「项目日报」入口可直接跳到日报 Tab）
-const TAB_NAMES = ['overview', 'schedule', 'daily', 'worktime', 'tasks', 'hardware', 'github', 'meetings', 'weekly', 'docs'];
+const TAB_NAMES = ['overview', 'schedule', 'daily', 'tasks', 'hardware', 'github', 'meetings', 'weekly', 'retro', 'docs'];
 const activeTab = computed({
   get: () => {
     const q = String(route.query.tab ?? '');
-    // 「硬件」「GitHub」TAB 仅在项目设置开启后存在，未开启的项目深链回到概览
+    // 旧「实践时间」Tab 深链并入驾驶舱
+    if (q === 'worktime') return 'overview';
+    // 「硬件」「GitHub」TAB 仅在项目设置开启后存在，未开启的项目深链回到驾驶舱
     const names = TAB_NAMES.filter(
       (n) => (n !== 'hardware' || project.value?.hasHardware) && (n !== 'github' || project.value?.hasGithub),
     );
@@ -1244,7 +1262,51 @@ const activeTab = computed({
   set: (name: string) => setTab(name),
 });
 function setTab(name: string) {
-  router.replace({ query: { ...route.query, tab: name } });
+  router.replace({ query: { ...route.query, tab: name === 'worktime' ? 'overview' : name } });
+}
+
+/** 驾驶舱建议动作：基于已有任务/健康度/下一次会议，最多 3 条 */
+const overdueTaskCount = computed(
+  () => tasks.value.filter((t: any) => t.status !== 'DONE' && t.dueDate && isOverdue(t.dueDate)).length,
+);
+const cockpitActions = computed(() => {
+  const list: { text: string; btn: string; run: () => void }[] = [];
+  if (overdueTaskCount.value > 0) {
+    list.push({
+      text: `有 ${overdueTaskCount.value} 个逾期未完成任务`,
+      btn: '去任务',
+      run: () => setTab('tasks'),
+    });
+  }
+  if (project.value?.healthLevel === 'RED' || project.value?.healthLevel === 'YELLOW') {
+    list.push({
+      text: project.value.healthSummary || '项目健康度需关注，建议重新分析',
+      btn: '看分析',
+      run: () => {
+        setTab('overview');
+        analyzeHealth();
+      },
+    });
+  }
+  if (nextMeeting.value) {
+    const m = nextMeeting.value;
+    list.push({
+      text: `即将开会：${m.title}`,
+      btn: '看会议',
+      run: () => openMeeting(m.id),
+    });
+  }
+  if (!list.length && (healthSuggestions.value || []).length) {
+    list.push({
+      text: healthSuggestions.value[0],
+      btn: '去周报',
+      run: () => setTab('weekly'),
+    });
+  }
+  return list.slice(0, 3);
+});
+function openAssistantHint() {
+  ElMessage.info('请点右下角助手，已在本项目上下文中，可直接问进展/催办');
 }
 // 项目日报面板实例：切 Tab 后不需要再滚动定位，但保留引用便于后续扩展
 const dailyRef = ref<any>(null);
@@ -3627,6 +3689,26 @@ const infoOpen = ref(false);
   margin-top: 8px;
 }
 /* 概览页「即将召开的会议」横幅 */
+.cockpit-actions {
+  margin-bottom: 12px;
+}
+.cockpit-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.cockpit-action-row:first-of-type {
+  border-top: none;
+}
+.cockpit-action-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
 .next-meeting-banner {
   display: flex;
   align-items: center;

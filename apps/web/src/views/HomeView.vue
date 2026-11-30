@@ -234,9 +234,13 @@
       </TaskUpdatePopover>
     </div>
 
-    <!-- 我的工作时间安排：每个人首页可见（工作日排班决定当天是否被催日报），与「工作管理 → 我的工作时间」TAB 同一组件 -->
-    <div class="page-card schedule-card">
-      <WorkSchedulePanel :card="false" show-manage-link />
+    <!-- 排班主入口在「我的工作」；首页只留快捷链，避免与工作台重复大卡 -->
+    <div class="page-card schedule-card schedule-card-lite">
+      <div class="page-title">
+        <span>我的实践/培训时间</span>
+        <el-button text type="primary" size="small" @click="$router.push('/reports?tab=schedule')">去排班 →</el-button>
+      </div>
+      <p class="muted" style="margin:0;font-size:13px">排班决定当天是否应写日报；完整格子请到「我的工作」调整。</p>
     </div>
 
         <!-- 我的项目进展 -->
@@ -368,17 +372,22 @@
     />
     <HomeRankRotator :tabs="rankTabs" />
 
-    <!-- 功能入口（按场景分组，移动端主入口区，覆盖全部低频页面） -->
+    <!-- 全部功能默认收起：侧栏已覆盖主路径；展开仍可达资产盘点等（不删） -->
     <div class="page-card entries-card">
-      <div class="page-title"><span>全部功能</span></div>
-      <div v-for="g in quickGroups" :key="g.title" class="entry-group">
-        <div class="entry-group-title">{{ g.title }}</div>
-        <div class="quick-grid">
-          <div v-for="q in g.items" :key="q.path" class="quick" @click="$router.push(q.path)">
-            <span class="quick-icon" :style="{ color: q.color, background: q.bg }">
-              <el-icon :size="20"><component :is="q.icon" /></el-icon>
-            </span>
-            <span class="quick-label">{{ q.label }}</span>
+      <div class="page-title" style="cursor:pointer" @click="quickOpen = !quickOpen">
+        <span>全部功能</span>
+        <el-button text type="primary" size="small">{{ quickOpen ? '收起' : '展开' }}</el-button>
+      </div>
+      <div v-show="quickOpen">
+        <div v-for="g in quickGroups" :key="g.title" class="entry-group">
+          <div class="entry-group-title">{{ g.title }}</div>
+          <div class="quick-grid">
+            <div v-for="q in g.items" :key="q.label + q.path" class="quick" @click="$router.push(q.path)">
+              <span class="quick-icon" :style="{ color: q.color, background: q.bg }">
+                <el-icon :size="20"><component :is="q.icon" /></el-icon>
+              </span>
+              <span class="quick-label">{{ q.label }}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -431,6 +440,7 @@
           <button v-if="review.total.value" class="tt tt-review" :class="{ on: todoTab === 'review' }" @click="todoTab = 'review'">
             待审核 {{ review.total.value }}
           </button>
+          <el-button v-if="review.total.value" text type="primary" size="small" @click="$router.push('/inbox')">待办收件箱 →</el-button>
           <el-button text type="primary" size="small" @click="$router.push('/tasks')">全部任务 →</el-button>
         </div>
       </div>
@@ -590,7 +600,6 @@ import HomeRankRotator from '../components/HomeRankRotator.vue';
 import ConvertTaskDialog from '../components/ConvertTaskDialog.vue';
 import TaskDetailDrawer from '../components/TaskDetailDrawer.vue';
 import TaskUpdatePopover from '../components/TaskUpdatePopover.vue';
-import WorkSchedulePanel from '../components/WorkSchedulePanel.vue';
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -877,33 +886,44 @@ const broadcastDur = computed(() => {
 // 底部功能入口：按场景分组，避免十余个入口平铺造成功能区难以辨识
 const quickGroups = computed(() => [
   {
-    title: '工作台',
+    title: '日常',
     items: [
       { label: '任务', icon: 'List', path: '/tasks', color: '#428bff', bg: '#ecf5ff' },
       { label: '项目', icon: 'FolderOpened', path: '/projects', color: '#1b4fa8', bg: '#ecf5ff' },
       { label: '任务看板', icon: 'Grid', path: '/tasks?tab=board', color: '#428bff', bg: '#ecf5ff' },
       { label: '我的日程', icon: 'Calendar', path: '/reports', color: '#67c23a', bg: '#f0f9eb' },
       { label: '写日报', icon: 'Document', path: '/reports?tab=daily', color: '#67c23a', bg: '#f0f9eb' },
-      { label: '会议活动', icon: 'ChatDotSquare', path: '/meetings', color: '#1b4fa8', bg: '#ecf5ff' },
+      { label: '会议', icon: 'ChatDotSquare', path: '/meetings', color: '#1b4fa8', bg: '#ecf5ff' },
     ],
   },
   {
-    title: '团队协作',
+    title: '知识与协作',
     items: [
       { label: '部门', icon: 'OfficeBuilding', path: deptPath.value, color: '#67c23a', bg: '#f0f9eb' },
       { label: 'SOP', icon: 'Collection', path: '/sops', color: '#e6a23c', bg: '#fdf6ec' },
       { label: '知识库', icon: 'Notebook', path: '/knowledge', color: '#428bff', bg: '#ecf5ff' },
       { label: '行业资讯', icon: 'Promotion', path: '/news', color: '#f56c6c', bg: '#fef0f0' },
       { label: '灵感', icon: 'Sunny', path: '/ideas', color: '#e6a23c', bg: '#fdf6ec' },
+      { label: '资产盘点', icon: 'Files', path: '/inventory', color: '#909399', bg: '#f4f4f5' },
     ],
   },
-  ...(auth.isAdmin
+  ...(auth.roleRank >= 1
     ? [
         {
-          title: '系统管理',
+          title: '管理',
           items: [
-            { label: '管理后台', icon: 'Setting', path: '/admin', color: '#909399', bg: '#f4f4f5' },
-            { label: '大模型调用', icon: 'Cpu', path: '/ai-calls', color: '#428bff', bg: '#ecf5ff' },
+            { label: '洞察', icon: 'DataAnalysis', path: '/dashboard', color: '#428bff', bg: '#ecf5ff' },
+            ...(auth.isAdmin || auth.isDeptLeader
+              ? [{ label: '部门', icon: 'OfficeBuilding', path: '/departments', color: '#67c23a', bg: '#f0f9eb' }]
+              : []),
+            ...(auth.isAdmin
+              ? [
+                  { label: '组织与后台', icon: 'Setting', path: '/admin', color: '#909399', bg: '#f4f4f5' },
+                  { label: '大模型调用', icon: 'Cpu', path: '/ai-calls', color: '#428bff', bg: '#ecf5ff' },
+                  { label: '保密', icon: 'Lock', path: '/secrecy', color: '#f56c6c', bg: '#fef0f0' },
+                  { label: '资产台账', icon: 'Files', path: '/inventory', color: '#909399', bg: '#f4f4f5' },
+                ]
+              : []),
           ],
         },
       ]
@@ -937,6 +957,7 @@ function catTagType(c?: string) {
 
 // 右侧栏（团队公告 + 全部功能）收起/展开：只影响桌面双栏，手机端右栏本来就排在下面
 const sideCollapsed = ref(false);
+const quickOpen = ref(false);
 
 // 使用体验反馈：顶部「反馈」按钮弹窗，提交后落库并自动同步公司全员群
 const fbVisible = ref(false);
