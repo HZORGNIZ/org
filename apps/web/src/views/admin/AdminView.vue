@@ -194,10 +194,12 @@
         </el-table-column>
         <el-table-column label="负责人" width="160">
           <template #default="{ row }">
+            <!-- 二级部门可从上级部门名册选人；filterable 方便大部门检索 -->
             <el-select
               :model-value="row.leaderId || ''"
               size="small"
               clearable
+              filterable
               placeholder="未设置"
               @change="(v: string) => setDeptLeader(row, v || null)"
             >
@@ -991,14 +993,28 @@ function sortUserActive(a: any, b: any) {
   return Number(a.active) - Number(b.active);
 }
 
-/** 部门负责人候选：仅本部门成员（主部门 ∪ 额外部门）；若已设负责人不在本部门也一并列出以免回显丢失 */
+/**
+ * 部门负责人/共管人候选：
+ * - 一级：本部门名册（主 ∪ 额外）
+ * - 二级：本部门 ∪ 上级部门名册（新建二级常还没人，需能从一级里选负责人）
+ * - 已设负责人/共管人不在名册时一并列出，避免回显丢失
+ */
 function leaderOptions(row: any) {
-  const members = users.value.filter((u) => u.departmentId === row.id || (u.extraDepartments || []).some((d: any) => d.id === row.id));
-  if (row.leaderId && !members.some((u) => u.id === row.leaderId)) {
-    const cur = users.value.find((u) => u.id === row.leaderId);
-    if (cur) return [cur, ...members];
-  }
-  return members;
+  const deptIds = new Set<string>([row.id]);
+  if (row.parentId) deptIds.add(row.parentId);
+  const inRoster = (u: any) =>
+    (u.departmentId && deptIds.has(u.departmentId)) ||
+    (u.extraDepartments || []).some((d: any) => deptIds.has(d.id));
+  const members = users.value.filter(inRoster);
+  const extras: any[] = [];
+  const pushExtra = (id?: string | null) => {
+    if (!id || members.some((u) => u.id === id) || extras.some((u) => u.id === id)) return;
+    const cur = users.value.find((u) => u.id === id);
+    if (cur) extras.push(cur);
+  };
+  pushExtra(row.leaderId);
+  for (const mid of row.managerIds || []) pushExtra(mid);
+  return [...extras, ...members];
 }
 
 // ---------- 部门管理 ----------

@@ -663,6 +663,8 @@ export class DepartmentsService {
     if (userId) {
       const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } });
       if (!user) throw new NotFoundException('用户不存在');
+      // 二级部门常从上级名册选负责人：入选后挂到本部门名册，便于成员数/共管校验/部门页展示
+      await this.ensureUsersOnRoster(id, [userId]);
     }
     const affectedId = dept.leaderId; // 变更前负责人，用于降级判定
     await this.prisma.department.update({
@@ -705,6 +707,8 @@ export class DepartmentsService {
       ),
     ];
     if (next.length) {
+      // 二级部门可从上级名册选共管人：先挂到本部门名册，再按名册校验
+      await this.ensureUsersOnRoster(id, next);
       const valid = await this.prisma.user.findMany({ where: { id: { in: next }, ...deptRosterWhere(id) }, select: { id: true } });
       const ok = new Set(valid.map((v) => v.id));
       if (next.some((u) => !ok.has(u))) throw new BadRequestException('共管人必须是本部门在职成员');
@@ -719,6 +723,32 @@ export class DepartmentsService {
     const removed = [...prev].filter((u) => !next.includes(u) && u !== dept.leaderId);
     for (const uid of removed) await this.maybeDowngradeDeptLeader(uid);
     return { id, managerIds: next, managers: await this.resolveManagers(next) };
+  }
+
+  /**
+   * 把用户挂进部门名册（已在册则跳过）。
+   * 无主部门 → 设为主部门；已有主部门 → 连到额外部门（保留原主部门，适合「从一级抽人管二级」）。
+   */
+  private async ensureUsersOnRoster(deptId: string, userIds: string[]) {
+    const ids = [...new Set(userIds.map((u) => String(u || '').trim()).filter(Boolean))];
+    if (!ids.length) return;
+    for (const userId of ids) {
+      const onRoster = await this.prisma.user.count({ where: { id: userId, ...deptRosterWhere(deptId) } });
+      if (onRoster > 0) continue;
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, departmentId: true },
+      });
+      if (!user) continue;
+      if (!user.departmentId) {
+        await this.prisma.user.update({ where: { id: userId }, data: { departmentId: deptId } });
+      } else {
+        await this.prisma.user.update({
+          where: { id: userId },
+          data: { extraDepartments: { connect: { id: deptId } } },
+        });
+      }
+    }
   }
 
   /** 用户若不再领导任何部门（负责人 ∪ 共管人）且不再负责任何项目、且当前为部门负责人，则降为普通成员 */
