@@ -1306,3 +1306,9 @@ export const aiCallsApi = {
   /** 单条调用详情（含完整提示词与大模型返回结果） */
   detail: (id: string) => api.get<any>(`/ai-calls/${id}`),
 };
+
+// ---------- 管理工作（管理员） ----------
+export const mgmtApi = {
+  /** 人员到岗：某月全员已发布日报且工时>0 的按日聚合 */
+  attendance: (month?: string) => api.get<any>('/mgmt/attendance', month ? { month } : undefined),
+};

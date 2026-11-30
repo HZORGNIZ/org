@@ -3039,7 +3039,7 @@ export class AgentService implements OnModuleInit, OnModuleDestroy {
         segs = [{ startMin: a, endMin: b }];
       } else {
         const p = this.resolvePresetSegs(it?.preset ?? it?.presets ?? it?.time ?? it?.label);
-        if (!p) return clarify(`时段「${String(it?.preset ?? it?.time ?? '')}」没看懂：可选上午 10:00-12:00 / 下午 14:00-18:00 / 晚上 18:00-20:00，或直接给时间（如 09:30-19:00）`);
+        if (!p) return clarify(`时段「${String(it?.preset ?? it?.time ?? '')}」没看懂：可选上午 10:00-12:00 / 下午 14:00-18:00 / 晚上 18:00-20:00 / 夜班 20:00-22:00，或直接给时间（如 09:30-19:00）`);
         segs = p;
       }
       for (const d of days) {

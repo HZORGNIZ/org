@@ -70,6 +70,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'admin', name: 'admin', component: () => import('../views/admin/AdminView.vue'), meta: { admin: true } },
       // 会议考勤已内迁到「会议活动」页的大 tab：旧链接（菜单/书签）跳过去
       { path: 'admin/meeting-stats', redirect: { name: 'meetings', query: { tab: 'stats' } } },
+      // 管理工作（仅管理员）：人员到岗等运营看板
+      { path: 'mgmt', name: 'mgmt', component: () => import('../views/MgmtView.vue'), meta: { admin: true } },
       { path: 'ai-calls', name: 'ai-calls', component: () => import('../views/AiCallsView.vue'), meta: { admin: true } },
       { path: 'inventory', name: 'inventory', component: () => import('../views/InventoryView.vue') },
       { path: 'secrecy', name: 'secrecy', component: () => import('../views/SecrecyView.vue'), meta: { admin: true } },

@@ -1,6 +1,6 @@
 /**
  * 个人工作时间安排（工作管理页右侧「我的工作时间安排」）的公共口径：
- * - 时间段为固定预设（上午 / 下午 / 晚上），前端只做勾选，不做自由拖拽
+ * - 时间段为固定预设（上午 / 下午 / 晚上 / 夜班），前端只做勾选，不做自由拖拽
  * - 周一~周日为一周循环模板（不是按日历日期排），改了就长期生效
  * - 「应发日报人员」= 当天（北京周几）至少排了一个时间段的人（见 ReportReminderService）
  */
@@ -11,6 +11,7 @@ export const WORK_SLOT_PRESETS: WorkSlotPreset[] = [
   { key: 'AM', label: '上午', range: '10:00-12:00', startMin: 10 * 60, endMin: 12 * 60 },
   { key: 'PM', label: '下午', range: '14:00-18:00', startMin: 14 * 60, endMin: 18 * 60 },
   { key: 'EVE', label: '晚上', range: '18:00-20:00', startMin: 18 * 60, endMin: 20 * 60 },
+  { key: 'NIGHT', label: '夜班', range: '20:00-22:00', startMin: 20 * 60, endMin: 22 * 60 },
 ];
 
 /** 周几标签（0=周一 … 6=周日，与 UserWorkSlot.weekday 一致） */

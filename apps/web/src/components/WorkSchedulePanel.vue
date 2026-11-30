@@ -64,11 +64,7 @@
       </div>
     </div>
     <div class="muted wp-tip">
-      固定三档项目实践/培训时段（上午 10:00-12:00 / 下午 14:00-18:00 / 晚上 18:00-20:00），按周循环；改完点「保存安排」长期生效。
-      <template v-if="hasDefaultWeekend">
-        系统此前为你默认安排了周六/周日的下午与晚上，如不需要可点右上角
-        <b>「取消周末默认时段」</b>一键取消（其余勾选不受影响）。
-      </template>
+      固定四档项目实践/培训时段（上午 10:00-12:00 / 下午 14:00-18:00 / 晚上 18:00-20:00 / 夜班 20:00-22:00），按周循环；改完点「保存安排」长期生效。
     </div>
   </div>
 </template>
@@ -100,6 +96,7 @@ const PRESETS_FALLBACK: WorkPreset[] = [
   { key: 'AM', label: '上午', range: '10:00-12:00', startMin: 10 * 60, endMin: 12 * 60 },
   { key: 'PM', label: '下午', range: '14:00-18:00', startMin: 14 * 60, endMin: 18 * 60 },
   { key: 'EVE', label: '晚上', range: '18:00-20:00', startMin: 18 * 60, endMin: 20 * 60 },
+  { key: 'NIGHT', label: '夜班', range: '20:00-22:00', startMin: 20 * 60, endMin: 22 * 60 },
 ];
 
 const presets = ref<WorkPreset[]>(PRESETS_FALLBACK);

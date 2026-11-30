@@ -10,7 +10,7 @@
       <div class="pms-title">
         <span class="block-title">成员实践/培训时间安排</span>
         <span class="muted pms-sub">
-          本项目成员的每周固定项目实践/培训时段（周一~周日 × 上午 / 下午 / 晚上）；
+          本项目成员的每周固定项目实践/培训时段（周一~周日 × 上午 / 下午 / 晚上 / 夜班）；
           只有当天勾选了时段，系统才会把他算作「应发日报人员」发提醒。
         </span>
       </div>
@@ -140,6 +140,7 @@ const PRESETS_FALLBACK = [
   { key: 'AM', label: '上午', range: '10:00-12:00', startMin: 10 * 60, endMin: 12 * 60 },
   { key: 'PM', label: '下午', range: '14:00-18:00', startMin: 14 * 60, endMin: 18 * 60 },
   { key: 'EVE', label: '晚上', range: '18:00-20:00', startMin: 18 * 60, endMin: 20 * 60 },
+  { key: 'NIGHT', label: '夜班', range: '20:00-22:00', startMin: 20 * 60, endMin: 22 * 60 },
 ];
 
 const AUTO_MS = 8000;

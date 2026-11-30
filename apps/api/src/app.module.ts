@@ -15,6 +15,7 @@ import { IntakeModule } from './modules/intake/intake.module';
 import { KnowledgeModule } from './modules/knowledge/knowledge.module';
 import { MeetingModule } from './modules/meeting/meeting.module';
 import { MembersModule } from './modules/members/members.module';
+import { MgmtModule } from './modules/mgmt/mgmt.module';
 import { NewsModule } from './modules/news/news.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PbcModule } from './modules/pbc/pbc.module';
@@ -41,6 +42,7 @@ import { UsersModule } from './modules/users/users.module';
     RetrospectivesModule,
     SopsModule,
     StatsModule,
+    MgmtModule,
     KnowledgeModule,
     DocumentsModule,
     ResourcesModule,
