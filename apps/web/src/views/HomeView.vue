@@ -100,6 +100,9 @@
       </div>
     </div>
 
+    <!-- 播报下方：今日 AI 智能总结（总结+点评两段文案，数据写进句子；可刷新） -->
+    <HomePersonalInsight />
+
     <!-- 首页主网格：手机单列（靠 order 控制顺序：待办 → 录入 → 重点工作 → 进展 → 公告/榜单/入口），桌面两栏 -->
     <div class="home-grid" :class="{ 'side-collapsed': sideCollapsed }">
     <!-- 顶部 AI 对话录入框：默认收起（一行输入）；点输入框/右侧「选类别」才展开预设类别；发送后展开 AI 处理结果卡 -->
@@ -591,6 +594,7 @@ import ConvertTaskDialog from '../components/ConvertTaskDialog.vue';
 import TaskDetailDrawer from '../components/TaskDetailDrawer.vue';
 import TaskUpdatePopover from '../components/TaskUpdatePopover.vue';
 import WorkSchedulePanel from '../components/WorkSchedulePanel.vue';
+import HomePersonalInsight from '../components/HomePersonalInsight.vue';
 
 const auth = useAuthStore();
 const router = useRouter();

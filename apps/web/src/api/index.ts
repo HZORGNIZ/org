@@ -332,6 +332,10 @@ export const reportsApi = {
   ) => api.post<any>('/reports/weekly', { rawContent, groupIds, ...extra }),
   /** 首页顶部工时卡：本人本周/本月/累计工时（已发布日报 hours 求和） */
   myHours: () => api.get<any>('/reports/my-hours'),
+  /** 首页「今日 AI 智能总结」：读当日缓存（无则生成） */
+  personalInsight: () => api.get<any>('/reports/personal-insight'),
+  /** 强制按最新数据重算总结+点评 */
+  refreshPersonalInsight: () => api.post<any>('/reports/personal-insight?refresh=1', {}),
   /** 周报草稿：把指定周已提交的本人日报聚合成三段式草稿（只回填表单不落库，人工可改后再提交） */
   weeklyDraft: (extra?: { periodStart?: string; projectId?: string; departmentId?: string }) =>
     api.post<any>('/reports/weekly-draft', extra ?? {}),

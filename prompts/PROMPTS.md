@@ -34,6 +34,7 @@
 | pbc.tasks | PBC 任务分解：把成员整月 PBC 事项拆为多条带建议截止日的任务（管理/负责人确认后建为项目任务） | apps/api/src/modules/pbc/pbc.service.ts（decompose） |
 | digest.daily | 每日团队进展总结：AI 浓缩各项目最近两天进展 + 生成金句（20:00 私聊汇总 + 各项目群） | apps/api/src/modules/integrations/daily-digest.service.ts（run，定时/手动触发） |
 | home.intake | 首页录入框类别判别与信息抽取：把一段自然语言判为日报/周报/任务/灵感并抽取落库字段 | apps/api/src/modules/intake/intake.service.ts（submit，POST /api/intake） |
+| home.personal.insight | 首页播报下方「今日 AI 智能总结」：把客观工时/排行/日报/实践频次写成两段文案（总结+点评），按人按日缓存 | apps/api/src/modules/reports/reports.service.ts（personalInsight） |
 | ideas.plan | 灵感→项目/任务规划：依据累积灵感提议可新建的项目与任务（仅提议，人工确认后落库） | apps/api/src/modules/ideas/ideas.service.ts（plan，POST /api/ideas/plan） |
 | project.health | 项目完成度/健康度 AI 分析：基于任务统计+里程碑+时间窗口+近期进展 产出 0-100 完成度与 GREEN/YELLOW/RED 风险等级 | apps/api/src/modules/projects/project-health.service.ts（analyze，POST /api/projects/:id/health/analyze） |
 | project.weekly.summary | 项目周报 AI 总结：把项目成员本周周报集合浓缩为总览/进展/下周/风险/需关注（F27 项目周报聚合页顶部） | apps/api/src/modules/projects/projects.service.ts（weeklySummary，POST /api/projects/:id/weekly-report/summary） |
@@ -603,6 +604,31 @@ maxTokens: 2000
 ===== PBC 事项清单 =====
 
 {{items}}
+
+---
+
+# 功能说明：首页「今日 AI 智能总结」——只输出两段文案，数字必须写进句子里
+# 调用位置：reports.service.ts → personalInsight（GET/POST /api/reports/personal-insight）
+# 注意：必须用 deepseek-chat；禁止编造任何排名/工时/篇数，只能用 stats 里已有值
+name: home.personal.insight
+model: deepseek-chat
+temperature: 0.45
+maxTokens: 800
+---
+你是「红蛛项目管理平台」的个人工作教练。请把下方客观数据写成**两段中文文案**，输出**纯 JSON**（不要解释、不要代码块围栏）：
+{
+  "summary": "总结段：2～4 句，必须点明本周项目投入工时、项目组排名、大部门排名、我的日报篇数与同学最高篇数、近7/10天实践次数及频次档位（靠前/中段/靠后）",
+  "commentary": "点评段：1～3 句，含主观判断与具体鼓励，引导把项目和日报节奏做好；今日未写日报且有排班时温和提醒补日报；有逾期时提示先处理逾期"
+}
+
+要求：
+1. 数字原样写入句子（如「本周投入 12.5 小时」「项目组第 3」「日报 2 篇，同学最高 5 篇」）；没有名次写「暂未上榜」
+2. 不要列表、不要标题、不要表格；只要连贯段落
+3. 语气专业友善，不贬低同事，不夸张
+4. summary / commentary 都不能为空
+
+===== 客观数据（JSON） =====
+{{statsJson}}
 
 ---
 

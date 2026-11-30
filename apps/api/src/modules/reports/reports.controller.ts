@@ -74,6 +74,27 @@ export class ReportsController {
     return this.reports.myHoursSummary(userId);
   }
 
+  /**
+   * 首页「今日 AI 智能总结」：客观数据写成总结+点评两段文案；按人按日缓存。
+   * GET 读缓存（无则生成）；?refresh=1 强制重算。
+   */
+  @Get('personal-insight')
+  personalInsightGet(
+    @CurrentUser() me: { id: string; role: string; name?: string; departmentId?: string | null },
+    @Query('refresh') refresh?: string,
+  ) {
+    return this.reports.personalInsight(me, refresh === '1' || refresh === 'true');
+  }
+
+  /** 同上，POST 便于前端「刷新」按钮显式触发（body 可空） */
+  @Post('personal-insight')
+  personalInsightPost(
+    @CurrentUser() me: { id: string; role: string; name?: string; departmentId?: string | null },
+    @Query('refresh') refresh?: string,
+  ) {
+    return this.reports.personalInsight(me, refresh !== '0' && refresh !== 'false');
+  }
+
   /** 工时排行：scope=week（本周）/ month（本月）/ cumulative（累计），按工时高到低；可限定项目/部门 */
   @Get('hours-ranking')
   hoursRanking(

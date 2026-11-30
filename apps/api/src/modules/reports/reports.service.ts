@@ -1276,6 +1276,288 @@ export class ReportsService {
   }
 
   /**
+   * 首页「今日 AI 智能总结」：聚合工时/项目组/部门排名/日报篇数/实践频次，交给 AI 写成总结+点评两段文案。
+   * - 按人按北京日缓存于 Setting；refresh=false 命中缓存直接返回
+   * - AI 失败时用确定性模板兜底，保证首页始终有文案
+   */
+  async personalInsight(
+    me: { id: string; role: string; name?: string; departmentId?: string | null },
+    refresh = false,
+  ) {
+    const date = fmtBeijingDate(new Date());
+    const cacheKey = `home.personal.insight:${me.id}:${date}`;
+    if (!refresh) {
+      const row = await this.prisma.setting.findUnique({ where: { key: cacheKey } });
+      const cached = row?.value as
+        | { summary?: string; commentary?: string; stats?: unknown; generatedAt?: string; source?: string }
+        | undefined;
+      if (cached?.summary && cached?.commentary) {
+        return {
+          ok: true,
+          cached: true,
+          date,
+          generatedAt: cached.generatedAt ?? null,
+          source: cached.source ?? 'cache',
+          summary: cached.summary,
+          commentary: cached.commentary,
+          stats: cached.stats ?? null,
+        };
+      }
+    }
+
+    const stats = await this.buildPersonalInsightStats(me);
+    const ai = await this.ai.generateJson<{ summary?: string; commentary?: string }>('home.personal.insight', {
+      name: stats.name,
+      statsJson: JSON.stringify(stats, null, 2),
+    });
+    let summary = String(ai?.summary ?? '').trim();
+    let commentary = String(ai?.commentary ?? '').trim();
+    let source: 'ai' | 'fallback' = 'ai';
+    if (!summary || !commentary) {
+      const fb = this.fallbackPersonalInsight(stats);
+      summary = fb.summary;
+      commentary = fb.commentary;
+      source = 'fallback';
+    }
+
+    const generatedAt = new Date().toISOString();
+    await this.prisma.setting.upsert({
+      where: { key: cacheKey },
+      create: { key: cacheKey, value: { summary, commentary, stats, generatedAt, source } as any },
+      update: { value: { summary, commentary, stats, generatedAt, source } as any },
+    });
+    this.logger.log(`个人 AI 总结完成 user=${me.id} date=${date} source=${source}`);
+    return { ok: true, cached: false, date, generatedAt, source, summary, commentary, stats };
+  }
+
+  /** 聚合首页个人洞察所需客观数据（供 AI 与兜底模板共用） */
+  private async buildPersonalInsightStats(me: { id: string; role: string; name?: string; departmentId?: string | null }) {
+    const userId = me.id;
+    const meAs = { id: me.id, role: me.role };
+    const [user, hours, companyHours, companyReports, slots, projects, todoAgg] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, departmentId: true, department: { select: { id: true, name: true } } },
+      }),
+      this.myHoursSummary(userId),
+      this.hoursRanking(meAs, { scope: 'week', all: true }),
+      this.reportCountRanking(meAs, { scope: 'week', all: true }),
+      this.prisma.userWorkSlot.findMany({ where: { userId }, select: { weekday: true } }),
+      this.prisma.project.findMany({
+        where: {
+          archived: false,
+          deletedAt: null,
+          status: 'ACTIVE',
+          OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+        },
+        select: { id: true, name: true, ownerId: true, updatedAt: true },
+        orderBy: { updatedAt: 'desc' },
+        take: 12,
+      }),
+      this.prisma.task.findMany({
+        where: {
+          assigneeId: userId,
+          status: { in: ['TODO', 'IN_PROGRESS'] },
+          project: { deletedAt: null },
+        },
+        select: { id: true, dueDate: true, status: true },
+        take: 200,
+      }),
+    ]);
+
+    const name = user?.name || me.name || '同事';
+    const departmentId = user?.departmentId ?? me.departmentId ?? null;
+    const departmentName = user?.department?.name ?? null;
+
+    const pickRank = (rows: any[], id: string) => {
+      const hit = (rows || []).find((r) => r.userId === id);
+      return {
+        rank: hit?.rank ?? null,
+        value: hit?.hours ?? hit?.count ?? 0,
+        total: (rows || []).length,
+      };
+    };
+    const companyHourRank = pickRank(companyHours.rows || [], userId);
+    const companyReportRank = pickRank(companyReports.rows || [], userId);
+    const topReportCount = (companyReports.rows || [])[0]?.count ?? 0;
+    const myReportCount = companyReportRank.value || hours.weekDays || 0;
+
+    // 主项目：优先自己负责的，否则最近活跃加入的
+    const primary =
+      projects.find((p) => p.ownerId === userId) || projects[0] || null;
+    let projectRank: {
+      projectId: string;
+      projectName: string;
+      rank: number | null;
+      total: number;
+      myHours: number;
+    } | null = null;
+    if (primary) {
+      const pr = await this.hoursRanking(meAs, { scope: 'week', projectId: primary.id });
+      const hit = pickRank(pr.rows || [], userId);
+      projectRank = {
+        projectId: primary.id,
+        projectName: primary.name,
+        rank: hit.rank,
+        total: hit.total || pr.memberCount || 0,
+        myHours: Number(hit.value) || hours.weekHours,
+      };
+    }
+
+    let deptRank: {
+      departmentId: string;
+      departmentName: string;
+      rank: number | null;
+      total: number;
+      myHours: number;
+    } | null = null;
+    if (departmentId) {
+      const dr = await this.hoursRanking(meAs, { scope: 'week', departmentId });
+      const hit = pickRank(dr.rows || [], userId);
+      deptRank = {
+        departmentId,
+        departmentName: departmentName || '本部门',
+        rank: hit.rank,
+        total: hit.total || dr.memberCount || 0,
+        myHours: Number(hit.value) || hours.weekHours,
+      };
+    }
+
+    // 实践天数：近 N 天有已发布日报的日历日数；频次相对公司全员近 7 天实践天数排名
+    const dayOf = (d: Date) => new Date(`${fmtBeijingDate(d)}T00:00:00+08:00`);
+    const today = dayOf(new Date());
+    const from10 = new Date(today.getTime() - 9 * 86400000);
+    const from7 = new Date(today.getTime() - 6 * 86400000);
+    const recentDaily = await this.prisma.report.findMany({
+      where: {
+        type: 'DAILY',
+        status: 'PUBLISHED',
+        ownerId: userId,
+        periodStart: { gte: from10, lt: new Date(today.getTime() + 86400000) },
+      },
+      select: { periodStart: true, hours: true },
+    });
+    const daysSet = (from: Date) => {
+      const s = new Set<string>();
+      for (const r of recentDaily) {
+        const d = dayOf(r.periodStart);
+        if (d >= from && d <= today) s.add(fmtBeijingDate(r.periodStart));
+      }
+      return s.size;
+    };
+    const practiceDays7 = daysSet(from7);
+    const practiceDays10 = daysSet(from10);
+
+    const slotWeekdays = new Set(slots.map((s) => s.weekday));
+    let plannedToday = false;
+    const bj = new Date(Date.now() + CN_OFFSET_MS);
+    const todayWeekday = (bj.getUTCDay() + 6) % 7; // 0=周一
+    plannedToday = slotWeekdays.has(todayWeekday);
+
+    // 公司近 7 天实践频次榜（有日报的天数）
+    const weekReportsAll = await this.prisma.report.findMany({
+      where: {
+        type: 'DAILY',
+        status: 'PUBLISHED',
+        ownerId: { not: null },
+        periodStart: { gte: from7, lt: new Date(today.getTime() + 86400000) },
+      },
+      select: { ownerId: true, periodStart: true },
+    });
+    const excluded = await rankExcludedUserIds(this.prisma);
+    const freqMap = new Map<string, Set<string>>();
+    for (const r of weekReportsAll) {
+      if (!r.ownerId || excluded.has(r.ownerId)) continue;
+      const set = freqMap.get(r.ownerId) ?? new Set();
+      set.add(fmtBeijingDate(r.periodStart));
+      freqMap.set(r.ownerId, set);
+    }
+    const freqRows = [...freqMap.entries()]
+      .map(([id, set]) => ({ userId: id, days: set.size }))
+      .sort((a, b) => b.days - a.days || a.userId.localeCompare(b.userId));
+    const myFreqIdx = freqRows.findIndex((r) => r.userId === userId);
+    const freqRank = myFreqIdx >= 0 ? myFreqIdx + 1 : null;
+    const freqTotal = freqRows.length;
+    const freqBand = (() => {
+      if (!freqRank || !freqTotal) return practiceDays7 <= 0 ? '靠后' : '中段';
+      const ratio = freqRank / freqTotal;
+      if (ratio <= 0.33) return '靠前';
+      if (ratio <= 0.66) return '中段';
+      return '靠后';
+    })();
+
+    const now = Date.now();
+    const overdueCount = todoAgg.filter((t) => t.dueDate && new Date(t.dueDate).getTime() < now).length;
+
+    const fmtRank = (rank: number | null, total: number) =>
+      rank ? `第 ${rank} 名（共 ${total} 人）` : total ? `暂未上榜（榜上 ${total} 人）` : '暂无排名数据';
+
+    return {
+      name,
+      date: fmtBeijingDate(new Date()),
+      weekHours: hours.weekHours,
+      weekDays: hours.weekDays,
+      todaySubmitted: hours.todaySubmitted,
+      plannedToday,
+      todoCount: todoAgg.length,
+      overdueCount,
+      project: projectRank
+        ? {
+            name: projectRank.projectName,
+            weekHours: projectRank.myHours,
+            rankText: fmtRank(projectRank.rank, projectRank.total),
+            rank: projectRank.rank,
+            total: projectRank.total,
+          }
+        : { name: null, weekHours: hours.weekHours, rankText: '暂无参与中的活跃项目', rank: null, total: 0 },
+      department: deptRank
+        ? {
+            name: deptRank.departmentName,
+            weekHours: deptRank.myHours,
+            rankText: fmtRank(deptRank.rank, deptRank.total),
+            rank: deptRank.rank,
+            total: deptRank.total,
+          }
+        : { name: null, weekHours: hours.weekHours, rankText: '暂未归属部门', rank: null, total: 0 },
+      companyHours: {
+        rankText: fmtRank(companyHourRank.rank, companyHourRank.total),
+        rank: companyHourRank.rank,
+        total: companyHourRank.total,
+        myHours: hours.weekHours,
+      },
+      reports: {
+        myWeekCount: Number(myReportCount) || 0,
+        topWeekCount: Number(topReportCount) || 0,
+        rankText: fmtRank(companyReportRank.rank, companyReportRank.total),
+      },
+      practice: {
+        days7: practiceDays7,
+        days10: practiceDays10,
+        freqRank,
+        freqTotal,
+        freqBand,
+      },
+      projects: projects.map((p) => ({ name: p.name, owned: p.ownerId === userId })),
+    };
+  }
+
+  /** AI 不可用时的确定性文案兜底：同样把数字写进句子 */
+  private fallbackPersonalInsight(stats: Awaited<ReturnType<ReportsService['buildPersonalInsightStats']>>) {
+    const proj = stats.project?.name ? `项目「${stats.project.name}」` : '当前项目';
+    const summary =
+      `本周你在${proj}的投入是 ${stats.weekHours} 小时，项目组内${stats.project.rankText}，大部门内${stats.department.rankText}。` +
+      `本周你写了 ${stats.reports.myWeekCount} 篇日报，同学最高已经写到 ${stats.reports.topWeekCount} 篇。` +
+      `近 7 天实践到岗 ${stats.practice.days7} 天、近 10 天 ${stats.practice.days10} 天，实践频次落在团队${stats.practice.freqBand}段。`;
+    const tips: string[] = [];
+    if (!stats.todaySubmitted && stats.plannedToday) tips.push('今天有排班，建议先把今日日报补上');
+    if (stats.overdueCount > 0) tips.push(`手头还有 ${stats.overdueCount} 条逾期任务，优先清掉最紧急的一条`);
+    if (stats.weekHours <= 0) tips.push('本周工时还是空白，先完成再冲量，节奏起来排名会跟着回来');
+    if (!tips.length) tips.push('保持现在的节奏，把项目关键事项做实，日报如实写好就很好');
+    const commentary = `${tips.join('；')}。你已经在路上了，把今天这一步迈稳，后面会越走越顺。`;
+    return { summary, commentary };
+  }
+
+  /**
    * 手写周报弹窗的下拉数据源：本人可归属的项目（负责∩未归档）与部门（主部门+额外加入），及本周周次标注
    */
   async weeklyComposeOptions(me: { id: string; role: string }) {
