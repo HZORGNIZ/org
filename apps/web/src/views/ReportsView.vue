@@ -1,37 +1,26 @@
 <template>
   <div class="page">
     <div class="page-title-row">
-      <div class="page-title">我的工作</div>
-      <div class="page-title-ops">
-        <el-button v-if="canViewTeam" size="small" plain type="primary" @click="goCompanyWeekly">
-          <el-icon><DocumentCopy /></el-icon>&nbsp;公司/部门周报聚合
-        </el-button>
-        <el-button v-if="auth.roleRank >= 1" size="small" plain @click="$router.push('/dashboard')">洞察</el-button>
-        <el-button size="small" plain @click="$router.push('/inbox')">待办</el-button>
-        <el-button size="small" plain @click="$router.push('/tasks')">任务</el-button>
-      </div>
+      <div class="page-title">工作台</div>
+      <el-button v-if="canViewTeam" size="small" plain type="primary" @click="goCompanyWeekly">
+        <el-icon><DocumentCopy /></el-icon>&nbsp;公司/部门周报聚合
+      </el-button>
     </div>
 
-    <!-- 主 Tab：日程/日报/周报/PBC/排班；待审已升一级「待办」；看板/工时/灵感走更多 -->
+    <!-- 大 tab：我的日程（默认落地）/ 日报 / 周报 / PBC / 任务（内嵌任务列表·看板·成员总览）/ 日报看板 / 工时统计 / 我的工作时间，点 tab 直达对应区块 -->
     <el-tabs v-model="tab" class="rm-tabs" @tab-change="onTabChange">
       <el-tab-pane label="我的日程" name="myschedule" />
       <el-tab-pane label="日报" name="daily" />
       <el-tab-pane label="周报" name="weekly" />
       <el-tab-pane label="PBC 月计划" name="pbc" />
+      <el-tab-pane label="任务" name="task" lazy />
+      <el-tab-pane label="日报看板" name="board" />
+      <el-tab-pane label="工时统计" name="hours" />
       <el-tab-pane label="我的实践/培训时间" name="schedule" />
-      <el-tab-pane v-if="tab === 'board'" label="日报看板" name="board" />
-      <el-tab-pane v-if="tab === 'hours'" label="工时统计" name="hours" />
-      <el-tab-pane v-if="tab === 'ideas'" label="灵感" name="ideas" lazy />
-      <el-tab-pane v-if="tab === 'task'" label="任务" name="task" lazy />
-      <el-tab-pane v-if="tab === 'review'" label="待我审核" name="review" />
+      <el-tab-pane label="灵感" name="ideas" lazy />
+      <!-- 待我审核：项目审批 + PBC 计划审批 + PBC 考核评分聚合（仅管理员/部门负责人，成员不展示） -->
+      <el-tab-pane v-if="auth.isAdmin || auth.isDeptLeader" label="待我审核" name="review" />
     </el-tabs>
-    <div class="work-more">
-      <span class="muted">更多：</span>
-      <el-button text type="primary" size="small" @click="onTabChange('ideas')">灵感</el-button>
-      <el-button text type="primary" size="small" @click="onTabChange('board')">日报看板</el-button>
-      <el-button text type="primary" size="small" @click="onTabChange('hours')">工时统计</el-button>
-      <el-button text type="primary" size="small" @click="$router.push('/inbox')">待办收件箱</el-button>
-    </div>
 
     <!-- 日报看板 / 工时统计：整宽面板，不需要右侧栏 -->
     <ReportsStatsPanel v-if="tab === 'board'" mode="board" />
@@ -818,22 +807,10 @@ const type = ref<'DAILY' | 'WEEKLY' | 'PBC'>(TAB_TYPE[tab.value] ?? 'DAILY');
 
 /** 点 tab：同步 type 与地址栏；报表类 tab 之间切换时重置表单并刷新列表 */
 function onTabChange(name: any) {
-  const nextTab = normTab(name);
-  // 任务 / 待审已升一级：旧深链转到 /tasks、/inbox
-  if (nextTab === 'task') {
-    const ttab = route.query.ttab;
-    router.replace({ name: 'tasks', query: ttab ? { tab: String(ttab) } : {} });
-    return;
-  }
-  if (nextTab === 'review') {
-    router.replace({ name: 'inbox' });
-    return;
-  }
-  tab.value = nextTab;
+  tab.value = normTab(name);
   const q = { ...route.query };
   if (tab.value === 'daily') delete q.tab;
   else q.tab = tab.value;
-  delete q.ttab;
   router.replace({ query: q });
   const next = TAB_TYPE[tab.value];
   if (next && next !== type.value) {
@@ -847,15 +824,6 @@ watch(
   () => route.query.tab,
   (v) => {
     const next = normTab(v);
-    if (next === 'task') {
-      const ttab = route.query.ttab;
-      router.replace({ name: 'tasks', query: ttab ? { tab: String(ttab) } : {} });
-      return;
-    }
-    if (next === 'review') {
-      router.replace({ name: 'inbox' });
-      return;
-    }
     if (next === tab.value) return;
     tab.value = next;
     const t = TAB_TYPE[next];
@@ -1876,15 +1844,6 @@ function openDetail(r: any) {
 }
 
 onMounted(async () => {
-  if (tab.value === 'task') {
-    const ttab = route.query.ttab;
-    await router.replace({ name: 'tasks', query: ttab ? { tab: String(ttab) } : {} });
-    return;
-  }
-  if (tab.value === 'review') {
-    await router.replace({ name: 'inbox' });
-    return;
-  }
   myProjects.value = await projectsApi.list();
   defaultPeriod();
   loadList();
@@ -1917,19 +1876,6 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
-}
-.page-title-ops {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.work-more {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin: -4px 0 12px;
   flex-wrap: wrap;
 }
 .sec-item {

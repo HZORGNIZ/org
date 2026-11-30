@@ -1,11 +1,8 @@
 <template>
   <div class="page">
-    <div class="page-title">
-      <span>洞察</span>
-      <span class="muted" style="font-size:13px;font-weight:400;margin-left:8px">跨部门/项目/人员看板 · 原「数据看板」</span>
-    </div>
+    <div class="page-title"><span>数据看板</span></div>
 
-    <!-- 时间范围 + 视角切换；日报看板/工时仍保留（从我的工作「更多」或此处进入） -->
+    <!-- 时间范围 + 视角切换 -->
     <div class="page-card dash-toolbar">
       <el-radio-group v-model="period" size="small" @change="load">
         <el-radio-button value="week">本周</el-radio-button>
@@ -19,9 +16,6 @@
       </el-radio-group>
       <span class="muted dash-tip">任务完成率/逾期为全量口径；日报数与工时为{{ data?.periodLabel || '本期' }}数据</span>
       <el-button text type="primary" size="small" :loading="loading" @click="load">刷新</el-button>
-      <el-button text type="primary" size="small" @click="$router.push('/reports?tab=board')">日报看板</el-button>
-      <el-button text type="primary" size="small" @click="$router.push('/reports?tab=hours')">工时统计</el-button>
-      <el-button v-if="auth.isAdmin || auth.isDeptLeader" text type="primary" size="small" @click="$router.push('/reports/weekly-aggregate')">周报聚合</el-button>
     </div>
 
     <div class="page-card" v-loading="loading">
@@ -156,9 +150,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { statsApi } from '../api';
 import { timeAgo } from '../utils/format';
-import { useAuthStore } from '../stores/auth';
 
-const auth = useAuthStore();
 const scope = ref<'dept' | 'project' | 'user'>('dept');
 const period = ref<'week' | 'month' | 'quarter'>('week');
 const loading = ref(false);

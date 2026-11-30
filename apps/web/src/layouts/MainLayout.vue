@@ -10,60 +10,40 @@
       <!-- PC 侧边栏 -->
       <aside v-if="isDesktop" class="sidebar">
       <div class="logo">MyOrgNiz</div>
-      <el-menu :default-active="activeMenu" :default-openeds="auth.isAdmin ? ['system'] : []" router class="menu">
-        <!-- 日常：全员 -->
+      <el-menu :default-active="activeMenu" router class="menu">
         <el-menu-item index="/">
-          <el-icon><HomeFilled /></el-icon><span>今天</span>
+          <el-icon><HomeFilled /></el-icon><span>首页</span>
         </el-menu-item>
         <el-menu-item index="/reports">
-          <el-icon><Document /></el-icon><span>我的工作</span>
-        </el-menu-item>
-        <el-menu-item index="/tasks">
-          <el-icon><List /></el-icon><span>任务</span>
+          <el-icon><Document /></el-icon><span>工作台</span>
         </el-menu-item>
         <el-menu-item index="/projects">
-          <el-icon><FolderOpened /></el-icon><span>项目</span>
+          <el-icon><FolderOpened /></el-icon><span>项目管理</span>
         </el-menu-item>
-        <el-menu-item index="/meetings">
-          <el-icon><ChatDotSquare /></el-icon><span>会议</span>
-        </el-menu-item>
-        <el-menu-item index="/data-center">
-          <el-icon><Notebook /></el-icon><span>知识</span>
-        </el-menu-item>
-        <!-- 待办：管理者常驻；普通成员仅有待审单据时显示（预约确认等） -->
-        <el-menu-item v-if="showInboxNav" index="/inbox">
-          <el-icon><BellFilled /></el-icon>
-          <span>待办</span>
-          <el-badge v-if="inboxCount > 0" :value="inboxCount" :max="99" class="nav-badge" />
-        </el-menu-item>
-        <!-- 管理：负责人及以上看洞察；部门负责人/管理员看部门 -->
-        <el-menu-item v-if="auth.roleRank >= 1" index="/dashboard">
-          <el-icon><DataAnalysis /></el-icon><span>洞察</span>
+        <el-menu-item index="/dashboard">
+          <el-icon><DataAnalysis /></el-icon><span>数据看板</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin || auth.isDeptLeader" index="/departments">
-          <el-icon><OfficeBuilding /></el-icon><span>部门</span>
+          <el-icon><OfficeBuilding /></el-icon><span>部门管理</span>
         </el-menu-item>
-        <!-- 非管理员：资产盘点仍为一级（只看自己上传的）；管理员收到「系统」里，功能不删 -->
-        <el-menu-item v-if="!auth.isAdmin" index="/inventory">
-          <el-icon><Files /></el-icon><span>资产盘点</span>
+        <el-menu-item index="/meetings">
+          <el-icon><ChatDotSquare /></el-icon><span>会议活动</span>
         </el-menu-item>
-        <el-sub-menu v-if="auth.isAdmin" index="system">
-          <template #title>
-            <el-icon><Setting /></el-icon><span>系统</span>
-          </template>
-          <el-menu-item index="/admin">
-            <el-icon><Setting /></el-icon><span>组织与后台</span>
-          </el-menu-item>
-          <el-menu-item index="/ai-calls">
-            <el-icon><Cpu /></el-icon><span>大模型调用</span>
-          </el-menu-item>
-          <el-menu-item index="/secrecy">
-            <el-icon><Lock /></el-icon><span>保密</span>
-          </el-menu-item>
-          <el-menu-item index="/inventory">
-            <el-icon><Files /></el-icon><span>资产台账</span>
-          </el-menu-item>
-        </el-sub-menu>
+        <el-menu-item index="/data-center">
+          <el-icon><Notebook /></el-icon><span>资料中心</span>
+        </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/admin">
+          <el-icon><Setting /></el-icon><span>管理后台</span>
+        </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/ai-calls">
+          <el-icon><Cpu /></el-icon><span>大模型调用</span>
+        </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/secrecy">
+          <el-icon><Lock /></el-icon><span>保密管理</span>
+        </el-menu-item>
+        <el-menu-item index="/inventory">
+          <el-icon><Files /></el-icon><span>项目盘点</span>
+        </el-menu-item>
       </el-menu>
       <div class="sidebar-footer">
         <el-dropdown @command="onUserCommand">
@@ -73,7 +53,6 @@
           </div>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="notifications">通知中心</el-dropdown-item>
               <el-dropdown-item command="profile">个人中心</el-dropdown-item>
               <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
             </el-dropdown-menu>
@@ -147,7 +126,7 @@
         :key="tab.path"
         class="tab-item"
         :class="{ active: activeMenu === tab.path }"
-        @click="$router.push(tab.path)"
+        @click="$router.push(tab.tab ? { path: tab.path, query: { tab: tab.tab } } : tab.path)"
       >
         <el-icon :size="22"><component :is="tab.icon" /></el-icon>
         <span>{{ tab.label }}</span>
@@ -233,39 +212,14 @@ async function submitPwd() {
   }
 }
 
-// 移动端底栏：管理者突出「待办+项目」；员工走「工作+任务」
-const tabs = computed(() => {
-  if (auth.roleRank >= 1) {
-    return [
-      { path: '/', label: '今天', icon: 'HomeFilled' },
-      { path: '/projects', label: '项目', icon: 'FolderOpened' },
-      { path: '/inbox', label: '待办', icon: 'BellFilled' },
-      { path: '/tasks', label: '任务', icon: 'List' },
-      { path: '/profile', label: '我的', icon: 'User' },
-    ];
-  }
-  return [
-    { path: '/', label: '今天', icon: 'HomeFilled' },
-    { path: '/reports', label: '工作', icon: 'Document' },
-    { path: '/tasks', label: '任务', icon: 'List' },
-    { path: '/projects', label: '项目', icon: 'FolderOpened' },
-    { path: '/profile', label: '我的', icon: 'User' },
-  ];
-});
-
-const inboxCount = ref(0);
-const showInboxNav = computed(() => auth.roleRank >= 1 || inboxCount.value > 0);
-
-async function refreshInboxCount() {
-  try {
-    const { usePendingReview } = await import('../utils/usePendingReview');
-    const pr = usePendingReview();
-    await pr.load();
-    inboxCount.value = pr.total.value;
-  } catch {
-    inboxCount.value = 0;
-  }
-}
+// 移动端底部导航：高频直达 5 项；消息入口保留顶部铃铛（避免重复），低频入口（项目/看板/复盘/知识库等）在首页底部快捷入口
+const tabs: { path: string; label: string; icon: string; tab?: string }[] = [
+  { path: '/', label: '首页', icon: 'HomeFilled' },
+  { path: '/reports', label: '工作台', icon: 'Document' },
+  { path: '/projects', label: '项目', icon: 'FolderOpened' },
+  { path: '/data-center', label: '资料', icon: 'Notebook', tab: 'sops' },
+  { path: '/profile', label: '我的', icon: 'User' },
+];
 
 function onResize() {
   isDesktop.value = window.innerWidth >= 768;
@@ -273,7 +227,6 @@ function onResize() {
 
 function onUserCommand(cmd: string) {
   if (cmd === 'profile') router.push('/profile');
-  if (cmd === 'notifications') router.push('/notifications');
   if (cmd === 'logout') {
     auth.logout();
     app.stopPolling();
@@ -287,7 +240,6 @@ onMounted(async () => {
   // 首次登录（管理员创建的用户）强制修改密码；预览态下不弹窗打断排查
   if (!auth.isImpersonating && auth.user?.mustChangePassword) pwdVisible.value = true;
   app.startPolling();
-  refreshInboxCount();
   // 登录用户都拉一次 config（接口很轻：两次 Setting 主键查），由服务端判定可不可见、哪个档
   const cfg: any = await agentApi.getConfig().catch(() => null);
   agentVisibleFlag.value = !!cfg?.visible;
@@ -383,22 +335,6 @@ onUnmounted(() => {
   background: linear-gradient(90deg, rgba(66, 139, 255, 0.38), rgba(66, 139, 255, 0.12));
   box-shadow: inset 3px 0 0 #8cc2ff;
   font-weight: 600;
-}
-.menu :deep(.el-sub-menu__title) {
-  color: #c7d9f2 !important;
-}
-.menu :deep(.el-sub-menu__title:hover) {
-  background: rgba(255, 255, 255, 0.08) !important;
-}
-.menu :deep(.el-sub-menu .el-menu-item) {
-  min-width: auto;
-  padding-left: 48px !important;
-}
-.nav-badge {
-  margin-left: 6px;
-}
-.nav-badge :deep(.el-badge__content) {
-  border: none;
 }
 .sidebar-footer {
   flex-shrink: 0;
