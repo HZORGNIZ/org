@@ -39,9 +39,9 @@ export const departmentsApi = {
   /** 编辑/删除部门成员备注（仅管理员或该部门负责人；note 传空删除） */
   setNote: (id: string, userId: string, note: string) =>
     api.put<any>(`/departments/${id}/members/${userId}/note`, { note }),
-  create: (data: { name: string; description?: string; sortOrder?: number }) =>
+  create: (data: { name: string; description?: string; sortOrder?: number; parentId?: string | null }) =>
     api.post<any>('/departments', data),
-  update: (id: string, data: { name?: string; description?: string; sortOrder?: number }) =>
+  update: (id: string, data: { name?: string; description?: string; sortOrder?: number; parentId?: string | null }) =>
     api.patch<any>(`/departments/${id}`, data),
   remove: (id: string) => api.del(`/departments/${id}`),
   /** 设置/取消部门负责人（userId 传 null 取消） */

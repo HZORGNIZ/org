@@ -106,7 +106,7 @@ export class DepartmentsController {
 
   @Post()
   @Roles(Role.ADMIN)
-  create(@Body() body: { name: string; description?: string; sortOrder?: number }) {
+  create(@Body() body: { name: string; description?: string; sortOrder?: number; parentId?: string | null }) {
     return this.departments.create(body);
   }
 
@@ -114,7 +114,7 @@ export class DepartmentsController {
   update(
     @Param('id') id: string,
     @CurrentUser() user: CurrentUserPayload,
-    @Body() body: { name?: string; description?: string; sortOrder?: number },
+    @Body() body: { name?: string; description?: string; sortOrder?: number; parentId?: string | null },
   ) {
     return this.departments.update(id, { id: user.id, role: user.role }, body);
   }

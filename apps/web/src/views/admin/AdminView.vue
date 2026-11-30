@@ -165,15 +165,31 @@
       <!-- 部门设置（原「部门管理」，与新一级菜单「部门管理」区分）：顶部架构图（可切列表）+ 部门表格 + 部门详情页 -->
       <el-tab-pane label="部门设置" name="departments" lazy>
       <!-- lazy：部门详情页会拉成员/项目/文档/文件/汇报树多组接口，不必在打开管理后台时就预加载 -->
-    <DeptOrgChart>
+    <DeptOrgChart :departments="departments">
     <div class="page-card">
       <div class="page-title sub">
         部门设置
-        <el-button type="primary" size="small" @click="openCreateDept">新增部门</el-button>
+        <el-button type="primary" size="small" @click="openCreateDept()">新增一级部门</el-button>
       </div>
-      <el-table :data="departments" v-loading="loadingDepts" size="small" class="table">
-        <el-table-column prop="name" label="部门名称" min-width="140" />
-        <el-table-column prop="description" label="描述" min-width="160">
+      <el-table :data="deptTableRows" v-loading="loadingDepts" size="small" class="table" row-key="id">
+        <el-table-column label="部门名称" min-width="180">
+          <template #default="{ row }">
+            <span :class="{ 'dept-l2-name': !!row.parentId }">
+              <span v-if="row.parentId" class="dept-l2-mark">└</span>{{ row.name }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="层级" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.parentId ? 'info' : 'primary'" effect="plain">
+              {{ row.parentId ? '二级' : '一级' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="上级部门" min-width="120">
+          <template #default="{ row }">{{ row.parent?.name || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="description" label="描述" min-width="140">
           <template #default="{ row }">{{ row.description || '—' }}</template>
         </el-table-column>
         <el-table-column label="负责人" width="160">
@@ -223,8 +239,9 @@
             <el-input-number :model-value="row.sortOrder" size="small" :min="0" controls-position="right" @change="(v: any) => updateDeptSort(row, v)" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="!row.parentId" size="small" text type="primary" @click="openCreateDept(row.id)">加二级</el-button>
             <el-button size="small" text type="primary" @click="openEditDept(row)">编辑</el-button>
             <el-button size="small" text type="danger" @click="removeDept(row)">删除</el-button>
           </template>
@@ -667,11 +684,30 @@
       </template>
     </el-dialog>
 
-    <!-- 新增/编辑部门 -->
-    <el-dialog v-model="deptVisible" :title="deptEditId ? '编辑部门' : '新增部门'" width="min(92vw, 420px)">
+    <!-- 新增/编辑部门（支持挂到一级部门下成为二级） -->
+    <el-dialog v-model="deptVisible" :title="deptDialogTitle" width="min(92vw, 440px)">
       <el-form label-position="top" size="default">
         <el-form-item label="部门名称" required>
-          <el-input v-model="deptForm.name" placeholder="如：机器人研发部" maxlength="30" />
+          <el-input v-model="deptForm.name" placeholder="如：机器人研发部 / 算法组" maxlength="30" />
+        </el-form-item>
+        <el-form-item label="上级部门">
+          <el-select
+            v-model="deptForm.parentId"
+            clearable
+            filterable
+            placeholder="不选则为一级部门"
+            style="width: 100%"
+            :disabled="!!deptEditId && (departments.find((d: any) => d.id === deptEditId)?._count?.children > 0)"
+          >
+            <el-option
+              v-for="d in rootDeptOptions"
+              :key="d.id"
+              :label="d.name"
+              :value="d.id"
+              :disabled="d.id === deptEditId"
+            />
+          </el-select>
+          <div class="muted" style="margin-top: 6px; font-size: 12px">只支持两级：一级部门下可挂二级，二级不能再挂下级</div>
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="deptForm.description" type="textarea" :rows="2" maxlength="120" placeholder="选填，部门主要职责" />
@@ -807,7 +843,34 @@ const loadingDepts = ref(false);
 const deptVisible = ref(false);
 const deptEditId = ref('');
 const savingDept = ref(false);
-const deptForm = reactive({ name: '', description: '' });
+const deptForm = reactive({ name: '', description: '', parentId: '' as string });
+const deptDialogTitle = computed(() => {
+  if (deptEditId.value) return '编辑部门';
+  return deptForm.parentId ? '新增二级部门' : '新增一级部门';
+});
+/** 一级部门选项（给二级挂靠） */
+const rootDeptOptions = computed(() => (departments.value || []).filter((d: any) => !d.parentId));
+/** 表格按「一级 → 其二级」排序展示 */
+const deptTableRows = computed(() => {
+  const list = departments.value || [];
+  const children = new Map<string, any[]>();
+  for (const d of list) {
+    if (!d.parentId) continue;
+    const arr = children.get(d.parentId) || [];
+    arr.push(d);
+    children.set(d.parentId, arr);
+  }
+  const rows: any[] = [];
+  for (const d of list.filter((x: any) => !x.parentId)) {
+    rows.push(d);
+    for (const c of children.get(d.id) || []) rows.push(c);
+  }
+  // 孤儿二级（上级已删理论上不应出现）仍展示在末尾
+  for (const d of list.filter((x: any) => x.parentId && !list.some((p: any) => p.id === x.parentId))) {
+    rows.push(d);
+  }
+  return rows;
+});
 const positions = ref<string[]>([]);
 const newPosition = ref('');
 const integration = ref<any>({});
@@ -948,10 +1011,11 @@ async function loadDepartments() {
   }
 }
 
-function openCreateDept() {
+function openCreateDept(parentId?: string) {
   deptEditId.value = '';
   deptForm.name = '';
   deptForm.description = '';
+  deptForm.parentId = parentId || '';
   deptVisible.value = true;
 }
 
@@ -959,6 +1023,7 @@ function openEditDept(row: any) {
   deptEditId.value = row.id;
   deptForm.name = row.name ?? '';
   deptForm.description = row.description ?? '';
+  deptForm.parentId = row.parentId || '';
   deptVisible.value = true;
 }
 
@@ -970,10 +1035,19 @@ async function saveDept() {
   }
   savingDept.value = true;
   try {
+    const parentId = deptForm.parentId || null;
     if (deptEditId.value) {
-      await departmentsApi.update(deptEditId.value, { name, description: deptForm.description.trim() || undefined });
+      await departmentsApi.update(deptEditId.value, {
+        name,
+        description: deptForm.description.trim() || undefined,
+        parentId,
+      });
     } else {
-      await departmentsApi.create({ name, description: deptForm.description.trim() || undefined });
+      await departmentsApi.create({
+        name,
+        description: deptForm.description.trim() || undefined,
+        parentId,
+      });
     }
     ElMessage.success('部门已保存');
     deptVisible.value = false;
@@ -1544,6 +1618,13 @@ onBeforeUnmount(() => {
 .fb-sum-tip {
   flex-basis: 100%;
   line-height: 1.5;
+}
+.dept-l2-name {
+  color: #4a5a70;
+}
+.dept-l2-mark {
+  color: #9aa5b4;
+  margin-right: 6px;
 }
 /* 大 tab 的胶囊样式与下边距均在 styles.css 里统一 */
 /* 部门管理 tab 内嵌的部门页：去掉它自己的 .page 内边距与居中限制，避免与 tab 容器双重留白 */

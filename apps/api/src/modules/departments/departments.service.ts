@@ -31,7 +31,17 @@ export class DepartmentsService {
     const depts = await this.prisma.department.findMany({
       include: {
         leader: { select: { id: true, name: true } },
-        _count: { select: { projectLinks: true, members: true, docs: true, files: true, folders: true } },
+        parent: { select: { id: true, name: true } },
+        _count: {
+          select: {
+            projectLinks: true,
+            members: true,
+            docs: true,
+            files: true,
+            folders: true,
+            children: true,
+          },
+        },
       },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
@@ -554,20 +564,35 @@ export class DepartmentsService {
     return { ok: true, note: saved.note };
   }
 
-  async create(data: { name: string; description?: string; sortOrder?: number }) {
+  async create(data: { name: string; description?: string; sortOrder?: number; parentId?: string | null }) {
     const name = data.name?.trim();
     if (!name) throw new BadRequestException('部门名称必填');
     const exists = await this.prisma.department.findUnique({ where: { name } });
     if (exists) throw new BadRequestException('部门名称已存在');
+    const parentId = await this.resolveParentId(data.parentId);
     return this.prisma.department.create({
-      data: { name, description: data.description?.trim() || null, sortOrder: data.sortOrder ?? 0 },
+      data: {
+        name,
+        description: data.description?.trim() || null,
+        sortOrder: data.sortOrder ?? 0,
+        parentId,
+      },
     });
   }
 
-  /** 改名/描述/排序：管理员或该部门负责人 */
-  async update(id: string, operator: { id: string; role: string }, data: { name?: string; description?: string; sortOrder?: number }) {
+  /** 改名/描述/排序/上级：管理员或该部门负责人；改 parentId 仅管理员（结构变更） */
+  async update(
+    id: string,
+    operator: { id: string; role: string },
+    data: { name?: string; description?: string; sortOrder?: number; parentId?: string | null },
+  ) {
     await this.assertCanManageDept(id, operator);
-    const patch: { name?: string; description?: string | null; sortOrder?: number } = {};
+    const patch: {
+      name?: string;
+      description?: string | null;
+      sortOrder?: number;
+      parentId?: string | null;
+    } = {};
     if (data.name !== undefined) {
       const name = data.name.trim();
       if (!name) throw new BadRequestException('部门名称不能为空');
@@ -577,11 +602,21 @@ export class DepartmentsService {
     }
     if (data.description !== undefined) patch.description = data.description.trim() || null;
     if (data.sortOrder !== undefined) patch.sortOrder = data.sortOrder;
+    if (data.parentId !== undefined) {
+      if (operator.role !== 'ADMIN') throw new ForbiddenException('仅管理员可调整部门层级');
+      if (data.parentId === id) throw new BadRequestException('不能把部门设为自己的上级');
+      const childCount = await this.prisma.department.count({ where: { parentId: id } });
+      if (childCount > 0 && data.parentId) {
+        throw new BadRequestException('已有二级部门的一级部门不能再挂到其他部门下');
+      }
+      patch.parentId = await this.resolveParentId(data.parentId);
+    }
     return this.prisma.department.update({ where: { id }, data: patch });
   }
 
   /**
    * 删除部门：仅管理员。
+   * 有二级部门时禁止删除（先删/迁走子部门）。
    * 依赖 schema 外键语义，只解除关联而不删除项目/成员本体：
    *  - 项目：ProjectDepartment 关联行随部门级联删除，项目本身保留（仅不再「主要关联」该部门）
    *  - 成员：User.departmentId onDelete=SetNull，账号保留，变为未分配部门
@@ -591,13 +626,29 @@ export class DepartmentsService {
   async remove(id: string) {
     const dept = await this.prisma.department.findUnique({
       where: { id },
-      select: { id: true, leaderId: true, managerIds: true },
+      select: { id: true, leaderId: true, managerIds: true, _count: { select: { children: true } } },
     });
     if (!dept) throw new NotFoundException('部门不存在');
+    if (dept._count.children > 0) {
+      throw new BadRequestException('请先删除或迁走其下的二级部门，再删除本部门');
+    }
     await this.prisma.department.delete({ where: { id } });
     // 原负责人/共管人若已不再领导任何部门且不负责任何项目，则降级为普通成员
     for (const uid of deptAuthorityIds(dept)) await this.maybeDowngradeDeptLeader(uid);
     return { id, deleted: true };
+  }
+
+  /** 解析并校验上级部门：空=一级；非空必须是已存在的一级部门（禁止三级） */
+  private async resolveParentId(raw: string | null | undefined): Promise<string | null> {
+    const parentId = (raw ?? '').trim() || null;
+    if (!parentId) return null;
+    const parent = await this.prisma.department.findUnique({
+      where: { id: parentId },
+      select: { id: true, parentId: true, name: true },
+    });
+    if (!parent) throw new BadRequestException('上级部门不存在');
+    if (parent.parentId) throw new BadRequestException('只支持两级部门，不能挂在二级部门下');
+    return parent.id;
   }
 
   /**

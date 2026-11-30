@@ -1,6 +1,5 @@
 <template>
-  <!-- 部门架构图：公司 → 部门（负责人/共管人/人数/项目数）→ 可展开成员；纯展示，无新表，
-       数据来自 departments.list（部门层）+ departments.detail（展开时懒加载成员名单） -->
+  <!-- 部门架构图：公司 → 一级部门 → 可展开二级部门 → 可展开成员 -->
   <div class="org-chart">
     <div class="org-toolbar">
       <span class="org-title">部门架构</span>
@@ -10,74 +9,162 @@
       </el-radio-group>
     </div>
 
-    <!-- 架构图视图 -->
     <div v-if="view === 'chart'" v-loading="loading" class="org-body">
       <div class="org-root">
         <span class="org-root-name">公司</span>
-        <span class="org-root-sub">{{ depts.length }} 个部门 · {{ totalMembers }} 名成员</span>
+        <span class="org-root-sub">{{ roots.length }} 个一级部门 · {{ flat.length }} 个部门 · {{ totalMembers }} 名成员</span>
       </div>
       <div class="org-trunk"></div>
       <div class="org-row">
-        <div v-for="d in depts" :key="d.id" class="org-branch">
-          <div class="org-dept" :class="{ open: expanded === d.id }" @click="toggleDept(d)">
+        <div v-for="d in roots" :key="d.id" class="org-branch">
+          <div class="org-dept" :class="{ open: isOpen(d.id) }" @click.stop="toggleDept(d)">
             <div class="org-dept-name">{{ d.name }}</div>
             <div class="org-dept-line">负责人：{{ d.leader?.name || '未设置' }}</div>
             <div v-if="d.managerNames?.length" class="org-dept-line">共管：{{ d.managerNames.join('、') }}</div>
             <div class="org-dept-stats">
               <span>成员 <b>{{ d._count?.members ?? 0 }}</b></span>
               <span>项目 <b>{{ d._count?.projectLinks ?? 0 }}</b></span>
+              <span v-if="(d.children?.length || d._count?.children || 0) > 0">
+                二级 <b>{{ d.children?.length || d._count?.children || 0 }}</b>
+              </span>
             </div>
-            <div v-if="expanded === d.id" v-loading="loadingMembers" class="org-members">
+            <div v-if="memberExpanded === d.id" v-loading="loadingMembers" class="org-members" @click.stop>
               <span v-for="m in members" :key="m.id" class="org-member" :class="{ lead: m.id === d.leaderId }">
                 {{ m.name }}<i v-if="m.id === d.leaderId">★</i>
               </span>
               <span v-if="!members.length && !loadingMembers" class="org-member-empty">暂无成员</span>
             </div>
-            <span class="org-toggle">{{ expanded === d.id ? '收起成员 ▴' : '展开成员 ▾' }}</span>
+            <div class="org-actions" @click.stop>
+              <button
+                v-if="(d.children?.length || 0) > 0"
+                type="button"
+                class="org-toggle"
+                @click="toggleChildren(d.id)"
+              >
+                {{ childExpanded === d.id ? '收起二级 ▴' : '展开二级 ▾' }}
+              </button>
+              <button type="button" class="org-toggle" @click="toggleDept(d)">
+                {{ memberExpanded === d.id ? '收起成员 ▴' : '展开成员 ▾' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 二级部门 -->
+          <div v-if="childExpanded === d.id && d.children?.length" class="org-l2">
+            <div class="org-l2-trunk"></div>
+            <div class="org-l2-row">
+              <div v-for="c in d.children" :key="c.id" class="org-l2-branch">
+                <div class="org-dept org-dept-l2" :class="{ open: memberExpanded === c.id }" @click.stop="toggleDept(c)">
+                  <div class="org-dept-name">{{ c.name }}</div>
+                  <div class="org-dept-line">负责人：{{ c.leader?.name || '未设置' }}</div>
+                  <div v-if="c.managerNames?.length" class="org-dept-line">共管：{{ c.managerNames.join('、') }}</div>
+                  <div class="org-dept-stats">
+                    <span>成员 <b>{{ c._count?.members ?? 0 }}</b></span>
+                    <span>项目 <b>{{ c._count?.projectLinks ?? 0 }}</b></span>
+                  </div>
+                  <div v-if="memberExpanded === c.id" v-loading="loadingMembers" class="org-members" @click.stop>
+                    <span v-for="m in members" :key="m.id" class="org-member" :class="{ lead: m.id === c.leaderId }">
+                      {{ m.name }}<i v-if="m.id === c.leaderId">★</i>
+                    </span>
+                    <span v-if="!members.length && !loadingMembers" class="org-member-empty">暂无成员</span>
+                  </div>
+                  <span class="org-toggle">{{ memberExpanded === c.id ? '收起成员 ▴' : '展开成员 ▾' }}</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-        <div v-if="!depts.length && !loading" class="org-empty">还没有部门，先在下方列表新增部门</div>
+        <div v-if="!roots.length && !loading" class="org-empty">还没有部门，先在下方列表新增部门</div>
       </div>
     </div>
 
-    <!-- 列表视图：沿用下面原有的部门表格（本组件不渲染列表内容，仅切换视图由父级控制） -->
     <slot v-else />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { departmentsApi } from '../api';
 
-/** 视图切换：chart=架构图 / list=列表（列表内容由父级 slot 渲染，保持原有表格不动） */
+const props = defineProps<{
+  /** 父级已加载的部门列表（可选）；传入后跟随父级刷新，不再自拉 */
+  departments?: any[] | null;
+}>();
+
 const view = ref<'chart' | 'list'>('chart');
 const loading = ref(false);
 const loadingMembers = ref(false);
-const depts = ref<any[]>([]);
-const expanded = ref('');
+const flat = ref<any[]>([]);
+const memberExpanded = ref('');
+const childExpanded = ref('');
 const members = ref<{ id: string; name: string; avatar?: string | null }[]>([]);
 
+const roots = computed(() => {
+  const all = flat.value;
+  const byParent = new Map<string, any[]>();
+  for (const d of all) {
+    if (!d.parentId) continue;
+    const arr = byParent.get(d.parentId) || [];
+    arr.push(d);
+    byParent.set(d.parentId, arr);
+  }
+  return all
+    .filter((d) => !d.parentId)
+    .map((d) => ({
+      ...d,
+      children: byParent.get(d.id) || [],
+    }));
+});
+
 const totalMembers = computed(() =>
-  depts.value.reduce((s: number, d: any) => {
+  flat.value.reduce((s: number, d: any) => {
     const c = Number(d?._count?.members);
     return s + (Number.isFinite(c) ? c : 0);
   }, 0),
 );
 
-onMounted(async () => {
-  loading.value = true;
-  depts.value = (await departmentsApi.list().catch(() => [])) as any[];
-  loading.value = false;
-});
+function isOpen(id: string) {
+  return memberExpanded.value === id || childExpanded.value === id;
+}
 
-/** 展开某个部门：懒加载成员名单（重复点击收起） */
+function applyList(list: any[]) {
+  flat.value = Array.isArray(list) ? list : [];
+}
+
+async function load() {
+  if (props.departments) {
+    applyList(props.departments);
+    return;
+  }
+  loading.value = true;
+  try {
+    applyList((await departmentsApi.list().catch(() => [])) as any[]);
+  } finally {
+    loading.value = false;
+  }
+}
+
+watch(
+  () => props.departments,
+  (v) => {
+    if (v) applyList(v);
+  },
+  { deep: true },
+);
+
+onMounted(load);
+
+function toggleChildren(id: string) {
+  childExpanded.value = childExpanded.value === id ? '' : id;
+}
+
 async function toggleDept(d: any) {
-  if (expanded.value === d.id) {
-    expanded.value = '';
+  if (memberExpanded.value === d.id) {
+    memberExpanded.value = '';
     members.value = [];
     return;
   }
-  expanded.value = d.id;
+  memberExpanded.value = d.id;
   members.value = [];
   loadingMembers.value = true;
   try {
@@ -89,6 +176,8 @@ async function toggleDept(d: any) {
     loadingMembers.value = false;
   }
 }
+
+defineExpose({ reload: load });
 </script>
 
 <style scoped>
@@ -145,7 +234,6 @@ async function toggleDept(d: any) {
   padding-top: 18px;
   position: relative;
 }
-/* 横向汇流线 + 每个部门的垂直接口线，构成组织树的连线 */
 .org-row::before {
   content: '';
   position: absolute;
@@ -156,9 +244,9 @@ async function toggleDept(d: any) {
   background: #9dbbe8;
 }
 .org-branch {
-  flex: 1 1 220px;
-  min-width: 220px;
-  max-width: 300px;
+  flex: 1 1 240px;
+  min-width: 240px;
+  max-width: 340px;
   position: relative;
 }
 .org-branch::before {
@@ -186,6 +274,10 @@ async function toggleDept(d: any) {
 .org-dept.open {
   border-color: #1b4fa8;
 }
+.org-dept-l2 {
+  background: #fbfcff;
+  border-style: dashed;
+}
 .org-dept-name {
   font-size: 14px;
   font-weight: 600;
@@ -202,6 +294,7 @@ async function toggleDept(d: any) {
   margin-top: 6px;
   font-size: 12px;
   color: #66738a;
+  flex-wrap: wrap;
 }
 .org-dept-stats b {
   color: #1b4fa8;
@@ -234,11 +327,47 @@ async function toggleDept(d: any) {
   font-size: 12px;
   color: #a0a6b1;
 }
+.org-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
 .org-toggle {
   display: inline-block;
-  margin-top: 6px;
+  border: none;
+  background: none;
+  padding: 0;
   font-size: 12px;
   color: #428bff;
+  cursor: pointer;
+}
+.org-l2 {
+  margin-top: 8px;
+}
+.org-l2-trunk {
+  width: 1px;
+  height: 10px;
+  background: #9dbbe8;
+  margin: 0 auto;
+}
+.org-l2-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.org-l2-branch {
+  position: relative;
+  padding-left: 12px;
+}
+.org-l2-branch::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 18px;
+  width: 10px;
+  height: 1px;
+  background: #9dbbe8;
 }
 .org-empty {
   width: 100%;

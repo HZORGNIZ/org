@@ -168,10 +168,12 @@ enum FeedbackStatus {
 // ========== 用户与身份 ==========
 
 // 部门（名称可增删改）：成员归属与项目「主要关联部门」的组织维度
+// 支持一级部门 + 二级部门（parentId 指向一级；最多两级，不允许更深）
 model Department {
   id          String   @id @default(cuid())
   name        String   @unique
   description String?
+  parentId    String? // 上级部门：为空=一级部门；非空=二级部门（父级必须是一级）
   leaderId    String? // 部门负责人（User）
   managerIds  String[] @default([]) // 部门共管人（副负责人）：与 leaderId 同权限，管整个部门（大部门一人管不过来时增设）
   sortOrder   Int      @default(0)
@@ -188,6 +190,8 @@ model Department {
   meetingGroupConversationId String? // 部门会议默认钉钉群 openConversationId
   meetingGroupName           String? // 部门会议默认钉钉群名
 
+  parent      Department?             @relation("DeptHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children    Department[]            @relation("DeptHierarchy")
   leader      User?                   @relation("DeptLeader", fields: [leaderId], references: [id], onDelete: SetNull)
   members     User[]                  @relation("DeptMembers")
   extraMembers User[]                 @relation("UserDepartments") // 额外加入本部门的成员（主部门之外）
@@ -201,6 +205,7 @@ model Department {
   deptRetros   DeptRetro[]            // 本部门的复盘记录（部门管理·复盘 tab）
 
   @@index([sortOrder])
+  @@index([parentId])
 }
 
 // 项目 ↔ 主要关联部门（多对多）：关联部门的负责人有权查看该项目文档
