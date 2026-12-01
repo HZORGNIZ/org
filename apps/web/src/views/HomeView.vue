@@ -886,7 +886,6 @@ const quickGroups = computed(() => [
       { label: '任务', icon: 'List', path: '/tasks', color: '#428bff', bg: '#ecf5ff' },
       { label: '项目', icon: 'FolderOpened', path: '/projects', color: '#1b4fa8', bg: '#ecf5ff' },
       { label: '任务看板', icon: 'Grid', path: '/tasks?tab=board', color: '#428bff', bg: '#ecf5ff' },
-      { label: '我的日程', icon: 'Calendar', path: '/reports', color: '#67c23a', bg: '#f0f9eb' },
       { label: '写日报', icon: 'Document', path: '/reports?tab=daily', color: '#67c23a', bg: '#f0f9eb' },
       { label: '会议活动', icon: 'ChatDotSquare', path: '/meetings', color: '#1b4fa8', bg: '#ecf5ff' },
     ],
@@ -906,6 +905,7 @@ const quickGroups = computed(() => [
         {
           title: '系统管理',
           items: [
+            { label: '老板分身', icon: 'Avatar', path: '/boss', color: '#67c23a', bg: '#f0f9eb' },
             { label: '管理后台', icon: 'Setting', path: '/admin', color: '#909399', bg: '#f4f4f5' },
             { label: '大模型调用', icon: 'Cpu', path: '/ai-calls', color: '#428bff', bg: '#ecf5ff' },
           ],

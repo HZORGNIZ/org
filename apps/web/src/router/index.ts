@@ -31,9 +31,9 @@ const routes: RouteRecordRaw[] = [
       { path: '', name: 'home', component: () => import('../views/HomeView.vue') },
       { path: 'ideas', name: 'ideas', component: () => import('../views/IdeasView.vue') },
       // 任务页已并入「工作台」的任务大 tab：旧菜单/书签统一跳过去（子 tab 用 ttab 带给内嵌视图）
-      // 我的日程已上提为工作台第一个大 tab：/tasks?tab=myday → /reports?tab=myschedule，其余子页继续映射进任务 tab
+      // 我的日程已迁到「老板分身」（仅管理员）：/tasks?tab=myday → /boss
       { path: 'tasks', redirect: (to) => (to.query.tab === 'myday'
-        ? { name: 'reports', query: { tab: 'myschedule' } }
+        ? { name: 'boss' }
         : { name: 'reports', query: { ...to.query, tab: 'task', ttab: to.query.tab } }) },
       // 灵感页并入工作台「灵感」tab
       { path: 'ideas', redirect: { name: 'reports', query: { tab: 'ideas' } } },
@@ -48,6 +48,8 @@ const routes: RouteRecordRaw[] = [
       // 员工画像：站内所有人名入口都指这里（管理员/本人/同部门/所管部门可见，越权由后端 403，页面渲染空态）
       { path: 'members/:id', name: 'member-profile', component: () => import('../views/MemberProfileView.vue') },
       { path: 'reports', name: 'reports', component: () => import('../views/ReportsView.vue') },
+      // 老板分身（仅管理员）：承载原工作台「我的日程」
+      { path: 'boss', name: 'boss', component: () => import('../views/BossAvatarView.vue'), meta: { admin: true } },
       // 日报看板 / 工时统计已内迁为「工作管理」的大 tab：旧链接带上对应 tab
       { path: 'reports/stats', redirect: { name: 'reports', query: { tab: 'board' } } },
       { path: 'reports/weekly-aggregate', name: 'company-weekly-report', component: () => import('../views/CompanyWeeklyView.vue') },

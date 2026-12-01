@@ -35,6 +35,9 @@
         <el-menu-item v-if="auth.isAdmin" index="/admin">
           <el-icon><Setting /></el-icon><span>管理后台</span>
         </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/boss">
+          <el-icon><Avatar /></el-icon><span>老板分身</span>
+        </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/mgmt">
           <el-icon><Calendar /></el-icon><span>管理工作</span>
         </el-menu-item>
