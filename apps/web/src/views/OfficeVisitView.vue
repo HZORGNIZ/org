@@ -3,7 +3,14 @@
     <div class="page-head">
       <div>
         <div class="page-title">到岗预约</div>
-        <div class="muted tip">近 7 天来公司提前登记。管理员先放出「可来」时段，同事在开放窗内点选登记；同一时段可多人。</div>
+        <div class="muted tip">
+          <template v-if="data?.canManage">
+            你可填写「开放可来」时段；全员（含普通成员）都能在开放窗内点「登记到岗」。同一时段可多人。
+          </template>
+          <template v-else>
+            全员可用：在下方已开放的时段点「登记到岗」即可预约来公司时间；同一时段可多人。开放时段由管理员/部门负责人填写。
+          </template>
+        </div>
       </div>
       <div class="head-actions">
         <el-button v-if="data?.canManage" type="primary" @click="openCreateOpen()">开放可来时段</el-button>
@@ -12,10 +19,16 @@
     </div>
 
     <div v-if="data" class="summary">
+      <el-tag size="small" type="success" effect="plain">全员可预约</el-tag>
       <span>开放 {{ data.summary?.openCount ?? 0 }} 段</span>
       <span>已登记 {{ data.summary?.visitCount ?? 0 }} 人次</span>
       <span>我的 {{ data.summary?.myVisitCount ?? 0 }} 段</span>
       <span class="muted">{{ data.from }} ~ {{ data.to }}</span>
+    </div>
+
+    <div v-if="data && !data.summary?.openCount" class="empty-banner">
+      <template v-if="data.canManage">近 7 天还没有开放时段，点右上角「开放可来时段」后，同事就能来预约。</template>
+      <template v-else>近 7 天暂未开放可来时段，请稍后再看，或提醒管理员/部门负责人先放出时间。</template>
     </div>
 
     <div v-loading="loading" class="days">
@@ -30,7 +43,7 @@
 
         <div class="sec">
           <div class="sec-title">可来时段</div>
-          <div v-if="!d.opens?.length" class="empty">暂未开放</div>
+          <div v-if="!d.opens?.length" class="empty">本日暂未开放（有开放后即可预约）</div>
           <div v-else class="chips">
             <div v-for="o in d.opens" :key="o.id" class="chip open">
               <div class="chip-main">
@@ -38,7 +51,7 @@
                 <span v-if="o.note" class="muted">{{ o.note }}</span>
               </div>
               <div class="chip-acts">
-                <el-button size="small" type="primary" plain @click="openCreateVisit(d, o)">登记到岗</el-button>
+                <el-button size="small" type="primary" @click="openCreateVisit(d, o)">我要预约</el-button>
                 <el-button v-if="data?.canManage" size="small" text type="danger" @click="removeOpen(o)">删除</el-button>
               </div>
             </div>
@@ -273,6 +286,15 @@ onMounted(load);
   font-size: 13px;
   line-height: 1.5;
   max-width: 640px;
+}
+.empty-banner {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fdf6ec;
+  color: #b88230;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .head-actions {
   display: flex;

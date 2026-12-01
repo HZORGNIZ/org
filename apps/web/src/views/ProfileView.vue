@@ -14,6 +14,25 @@
       <el-button type="danger" plain class="logout-btn" @click="logout">退出登录</el-button>
     </div>
 
+    <!-- 手机底栏「我的」高频入口：到岗预约全员可用，避免只有 PC 侧栏才能找到 -->
+    <div class="page-card">
+      <div class="card-title">常用功能</div>
+      <div class="profile-links">
+        <button type="button" class="plink" @click="router.push('/office-visits')">
+          <span class="plink-label">到岗预约</span>
+          <span class="muted">全员可预约来公司时间</span>
+        </button>
+        <button type="button" class="plink" @click="router.push('/reports')">
+          <span class="plink-label">工作台</span>
+          <span class="muted">待办 / 日报 / 周报</span>
+        </button>
+        <button type="button" class="plink" @click="router.push('/meetings')">
+          <span class="plink-label">会议活动</span>
+          <span class="muted">我的会议与活动</span>
+        </button>
+      </div>
+    </div>
+
     <div class="page-card">
       <div class="card-title">编辑资料</div>
       <el-form label-position="top" style="max-width: 420px">
@@ -189,6 +208,32 @@ onMounted(async () => {
   font-weight: 600;
   font-size: 15px;
   margin-bottom: 14px;
+}
+.profile-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.plink {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 10px;
+  border: none;
+  border-radius: 8px;
+  background: #f7f9fc;
+  cursor: pointer;
+  text-align: left;
+}
+.plink:hover {
+  background: #ecf5ff;
+}
+.plink-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
 }
 .integ-row {
   display: flex;

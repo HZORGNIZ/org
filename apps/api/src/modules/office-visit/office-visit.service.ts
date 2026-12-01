@@ -15,6 +15,12 @@ export class OfficeVisitService {
     return String(me.role || '').toUpperCase() === Role.ADMIN;
   }
 
+  /** 可维护「开放可来」时段：系统管理员 + 部门负责人（成员只预约，不改开放窗） */
+  private canManageOpens(me: CurrentUserPayload) {
+    const role = String(me.role || '').toUpperCase();
+    return role === Role.ADMIN || role === Role.DEPT_LEADER;
+  }
+
   private bjDayStart(now = new Date()): Date {
     const bj = new Date(now.getTime() + CN_OFFSET_MS);
     return new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()) - CN_OFFSET_MS);
@@ -150,7 +156,7 @@ export class OfficeVisitService {
       from: fmtBeijingDate(start),
       to: fmtBeijingDate(new Date(end.getTime() - 86400000)),
       today: fmtBeijingDate(this.bjDayStart()),
-      canManage: this.isAdmin(me),
+      canManage: this.canManageOpens(me),
       days,
       summary: {
         openCount: opens.length,
@@ -160,12 +166,12 @@ export class OfficeVisitService {
     };
   }
 
-  /** 管理员放出可来时段 */
+  /** 管理员/部门负责人放出可来时段（全员可在窗内预约） */
   async createOpen(
     me: CurrentUserPayload,
     body: { date?: string; startMin?: number | string; endMin?: number | string; note?: string },
   ) {
-    if (!this.isAdmin(me)) throw new ForbiddenException('仅管理员可开放到岗时段');
+    if (!this.canManageOpens(me)) throw new ForbiddenException('仅管理员或部门负责人可开放到岗时段');
     const day = this.parseBjDay(body?.date);
     if (!day) throw new BadRequestException('日期不合法（YYYY-MM-DD）');
     const today = this.bjDayStart();
@@ -191,9 +197,9 @@ export class OfficeVisitService {
     };
   }
 
-  /** 管理员删除开放窗（已有登记保留，仅断开关联） */
+  /** 管理员/部门负责人删除开放窗（已有登记保留，仅断开关联） */
   async deleteOpen(me: CurrentUserPayload, id: string) {
-    if (!this.isAdmin(me)) throw new ForbiddenException('仅管理员可删除开放时段');
+    if (!this.canManageOpens(me)) throw new ForbiddenException('仅管理员或部门负责人可删除开放时段');
     const row = await this.prisma.officeOpenSlot.findUnique({ where: { id: String(id ?? '') } });
     if (!row) throw new NotFoundException('开放时段不存在');
     await this.prisma.officeOpenSlot.delete({ where: { id: row.id } });

@@ -43,6 +43,10 @@
         <span class="dash-label">工时排名</span>
         <b class="dash-num">{{ myHoursRank ? '第' + myHoursRank + '名' : '—' }}</b>
       </button>
+      <button type="button" class="dash-cell" title="到岗预约：全员可预约来公司时间" @click="$router.push('/office-visits')">
+        <span class="dash-label">到岗预约</span>
+        <b class="dash-num dash-link">去预约</b>
+      </button>
     </div>
 
     <!-- 播报 + 右侧栏收起：同一行（播报占满剩余宽度，收起按钮贴最右；手机不显示按钮） -->
@@ -1778,7 +1782,7 @@ onMounted(() => {
 /* 数据看板：8 个统计豆腐块横条（PC 一行 8 格，手机 2×4） */
 .dash-strip {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 8px;
   margin-top: 12px;
 }
@@ -1819,6 +1823,10 @@ onMounted(() => {
   font-size: 12px;
   font-weight: 600;
   margin-left: 1px;
+}
+.dash-num.dash-link {
+  font-size: 16px;
+  color: #67c23a;
 }
 .dash-num.danger {
   color: #e24b4a;

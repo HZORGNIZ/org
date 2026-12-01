@@ -29,6 +29,7 @@
         <el-menu-item index="/meetings">
           <el-icon><ChatDotSquare /></el-icon><span>会议活动</span>
         </el-menu-item>
+        <!-- 到岗预约：全员可见；开放时段由管理员/部门负责人填写，成员点「我要预约」 -->
         <el-menu-item index="/office-visits">
           <el-icon><Calendar /></el-icon><span>到岗预约</span>
         </el-menu-item>

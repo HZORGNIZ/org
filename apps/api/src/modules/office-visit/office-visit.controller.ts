@@ -17,9 +17,9 @@ export class OfficeVisitController {
     return this.office.week(me, from);
   }
 
-  /** 管理员开放可来时段 */
+  /** 管理员/部门负责人开放可来时段（成员只读窗、在窗内预约） */
   @Post('opens')
-  @Roles(Role.ADMIN)
+  @Roles(Role.DEPT_LEADER)
   createOpen(
     @CurrentUser() me: CurrentUserPayload,
     @Body() body: { date?: string; startMin?: number | string; endMin?: number | string; note?: string },
@@ -27,14 +27,14 @@ export class OfficeVisitController {
     return this.office.createOpen(me, body ?? {});
   }
 
-  /** 管理员删除开放时段 */
+  /** 管理员/部门负责人删除开放时段 */
   @Delete('opens/:id')
-  @Roles(Role.ADMIN)
+  @Roles(Role.DEPT_LEADER)
   deleteOpen(@CurrentUser() me: CurrentUserPayload, @Param('id') id: string) {
     return this.office.deleteOpen(me, id);
   }
 
-  /** 成员登记到岗 */
+  /** 全员登记到岗（须落在已开放时段内） */
   @Post()
   createVisit(
     @CurrentUser() me: CurrentUserPayload,
