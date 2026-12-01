@@ -491,8 +491,8 @@ export class AiScoreService {
 
       if (scope.kind === 'user') {
         score = (run.users || []).find((u: any) => u.userId === scope.id) || null;
-        if (!score) continue;
-        title = score.userName || '个人评估';
+        // 管理员等未入榜账号也保留周期卡片，避免瀑布流整页空白
+        title = score?.userName || '个人评估';
       } else if (scope.kind === 'project') {
         score = (run.projects || []).find((p: any) => p.projectId === scope.id) || null;
         if (!score) continue;
@@ -517,6 +517,8 @@ export class AiScoreService {
         members,
         users,
         projects,
+        summary: run.summary || null,
+        absent: scope.kind === 'user' && !score,
         periodLabel:
           String(periodType).toUpperCase() === 'WEEK' ? `周度 ${periodKey}` : `月度 ${periodKey}`,
       });
@@ -591,7 +593,8 @@ export class AiScoreService {
   private async computeAll(runId: string, range: PeriodRange) {
     const [activeUsers, projects, departments, reports, tasks] = await Promise.all([
       this.prisma.user.findMany({
-        where: { active: true, role: { not: Role.ADMIN } }, // 管理员不进员工榜（仍可看全局）
+        // 全员含管理员：个人 AI 工作台瀑布流也要能看到自己的评估
+        where: { active: true },
         select: { id: true, name: true, departmentId: true },
       }),
       this.prisma.project.findMany({

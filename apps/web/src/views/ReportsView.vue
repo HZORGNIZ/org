@@ -769,7 +769,8 @@ function normTab(v: any): TabKey {
   if (s === 'day') return 'board';
   // 旧「待我审核」独立 Tab 并入「我的待办」
   if (s === 'review') return 'todo';
-  return (TAB_KEYS as string[]).includes(s) ? (s as TabKey) : 'todo';
+  // 无参默认「AI评估」（Tab 首位）
+  return (TAB_KEYS as string[]).includes(s) ? (s as TabKey) : 'ai-score';
 }
 
 const tab = ref<TabKey>(normTab(route.query.tab));
