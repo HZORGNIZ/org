@@ -1378,6 +1378,24 @@ export const aiMgmtApi = {
   }) => api.post<any>('/ai-mgmt/task-decompose/preview', data),
   /** 确认创建并指派 */
   taskDecomposeCommit: (data: { tasks: any[] }) => api.post<any>('/ai-mgmt/task-decompose/commit', data),
+  /** AI 评估跑批 */
+  scoreRuns: (month?: string) => api.get<any>('/ai-mgmt/scores/runs', month ? { month } : undefined),
+  scoreRun: (id: string) => api.get<any>(`/ai-mgmt/scores/runs/${id}`),
+  scoreRunStart: (data: { month?: string; publish?: boolean }) => api.post<any>('/ai-mgmt/scores/run', data),
+  scorePublish: (id: string) => api.post<any>(`/ai-mgmt/scores/runs/${id}/publish`, {}),
+  scoreSchedule: () => api.get<any>('/ai-mgmt/scores/schedule'),
+  scoreScheduleSave: (data: { enabled?: boolean; day?: number; time?: string; autoPublish?: boolean }) =>
+    api.post<any>('/ai-mgmt/scores/schedule', data),
+};
+
+/** AI 评估只读（已发布快照） */
+export const aiScoresApi = {
+  published: (month?: string) => api.get<any>('/ai-scores/published', month ? { month } : undefined),
+  me: (month?: string) => api.get<any>('/ai-scores/me', month ? { month } : undefined),
+  project: (id: string, month?: string) =>
+    api.get<any>(`/ai-scores/projects/${id}`, month ? { month } : undefined),
+  department: (id: string, month?: string) =>
+    api.get<any>(`/ai-scores/departments/${id}`, month ? { month } : undefined),
 };
 
 // ---------- 到岗预约（近 7 天开放可来 + 成员登记） ----------

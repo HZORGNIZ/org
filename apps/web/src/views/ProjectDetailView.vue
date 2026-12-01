@@ -443,6 +443,13 @@
         <ProjectMemberSchedulePanel :members="displayMembers" :owner="project?.owner" />
       </el-tab-pane>
 
+      <el-tab-pane name="ai-score" lazy>
+        <template #label>AI项目管理</template>
+        <div class="page-card">
+          <AiScorePanel mode="project" :project-id="project.id" />
+        </div>
+      </el-tab-pane>
+
       <el-tab-pane name="tasks">
         <template #label>任务</template>
         <!-- 任务清单：项目下全部任务（含看板列与列表任务），点击行查看详情 -->
@@ -1217,6 +1224,7 @@ import ProjectSchedulePanel from '../components/ProjectSchedulePanel.vue';
 import ProjectMemberSchedulePanel from '../components/ProjectMemberSchedulePanel.vue';
 import ProjectHardwarePanel from '../components/ProjectHardwarePanel.vue';
 import ProjectGithubPanel from '../components/ProjectGithubPanel.vue';
+import AiScorePanel from '../components/AiScorePanel.vue';
 
 const route = useRoute();
 const router = useRouter();

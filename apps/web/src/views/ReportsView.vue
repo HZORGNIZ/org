@@ -15,6 +15,7 @@
           <el-badge v-if="todoBadge > 0" :value="todoBadge" :max="99" class="todo-badge" />
         </template>
       </el-tab-pane>
+      <el-tab-pane label="AI评估" name="ai-score" lazy />
       <el-tab-pane label="日报" name="daily" />
       <el-tab-pane label="周报" name="weekly" />
       <el-tab-pane label="PBC 月计划" name="pbc" />
@@ -32,6 +33,10 @@
       @jump="onReviewJump"
       @counts="onTodoCounts"
     />
+
+    <div v-else-if="tab === 'ai-score'" class="page-card">
+      <AiScorePanel mode="me" />
+    </div>
 
     <!-- 日报看板 / 工时统计：整宽面板，不需要右侧栏 -->
     <ReportsStatsPanel v-else-if="tab === 'board'" mode="board" />
@@ -734,6 +739,7 @@ import PbcResultCard from '../components/PbcResultCard.vue';
 import ReportsStatsPanel from '../components/ReportsStatsPanel.vue';
 import WorkSchedulePanel from '../components/WorkSchedulePanel.vue';
 import WorkbenchTodoPanel from '../components/WorkbenchTodoPanel.vue';
+import AiScorePanel from '../components/AiScorePanel.vue';
 import IdeasView from './IdeasView.vue';
 import TasksView from './TasksView.vue';
 import ReportDoc from '../components/ReportDoc.vue';
@@ -744,10 +750,9 @@ const myProjects = ref<any[]>([]);
 const route = useRoute();
 const router = useRouter();
 
-// ---- 大 tab（我的待办 / 日报 / 周报 / PBC / 任务 / 日报看板 / 工时统计）----
-// 日报/周报/PBC tab 直接驱动下面的 type；board/hours 内嵌统计面板；task 内嵌整个任务页；todo 为我的待办聚合
-type TabKey = 'todo' | 'daily' | 'weekly' | 'pbc' | 'task' | 'board' | 'hours' | 'schedule' | 'ideas';
-const TAB_KEYS: TabKey[] = ['todo', 'daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas'];
+// ---- 大 tab（我的待办 / AI评估 / 日报 / 周报 / PBC / 任务 / …）----
+type TabKey = 'todo' | 'ai-score' | 'daily' | 'weekly' | 'pbc' | 'task' | 'board' | 'hours' | 'schedule' | 'ideas';
+const TAB_KEYS: TabKey[] = ['todo', 'ai-score', 'daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas'];
 const TAB_TYPE: Record<string, 'DAILY' | 'WEEKLY' | 'PBC' | undefined> = {
   daily: 'DAILY',
   weekly: 'WEEKLY',

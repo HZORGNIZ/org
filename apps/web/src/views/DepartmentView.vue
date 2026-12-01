@@ -235,6 +235,10 @@
           <div v-if="!pbcDept.length && !pbcLoading" class="muted empty">该部门暂无成员</div>
         </el-tab-pane>
 
+        <el-tab-pane label="AI部门管理" name="ai-score" lazy>
+          <AiScorePanel mode="department" :department-id="detail.id" />
+        </el-tab-pane>
+
         <!-- 日报规则（仅管理员/部门负责人）：设定成员多久写一次 + 未写时钉钉提醒 -->
         <el-tab-pane v-if="detail.canManage" label="日报规则" name="report">
           <div v-loading="rsLoading" class="report-rule">
@@ -440,6 +444,7 @@ import PbcRanking from '../components/PbcRanking.vue';
 import DeptWorkBoard from '../components/DeptWorkBoard.vue';
 import DeptRetroPanel from '../components/DeptRetroPanel.vue';
 import DeptOrgChart from '../components/DeptOrgChart.vue';
+import AiScorePanel from '../components/AiScorePanel.vue';
 
 /** embedded：内嵌到「管理后台 → 部门管理」tab 时，隐藏自身页头文字（保留部门切换），由容器提供页面标题 */
 defineProps<{ embedded?: boolean }>();

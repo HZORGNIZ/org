@@ -33,6 +33,9 @@
 | task.breakdown | （预留）任务拆解：把工作目标拆为可执行任务，当前无功能调用 | 暂无调用 |
 | pbc.tasks | PBC 任务分解：把成员整月 PBC 事项拆为多条带建议截止日的任务（管理/负责人确认后建为项目任务） | apps/api/src/modules/pbc/pbc.service.ts（decompose） |
 | project.task.decompose | 项目 AI 一键分解任务：结合排期计划 + 需求/PPT 材料，拆成可指派成员的任务列表（AI 管理确认后落库） | apps/api/src/modules/ai-mgmt/ai-task-decompose.service.ts（preview） |
+| score.user.batch | AI 评估：批量写员工短评（只依据给定分数与指标，禁止编造） | apps/api/src/modules/ai-mgmt/ai-score.service.ts |
+| score.project.report | AI 评估：项目月度短评+报告 Markdown | apps/api/src/modules/ai-mgmt/ai-score.service.ts |
+| score.dept.report | AI 评估：部门月度短评+报告 Markdown | apps/api/src/modules/ai-mgmt/ai-score.service.ts |
 | digest.daily | 每日团队进展总结：AI 浓缩各项目最近两天进展 + 生成金句（20:00 私聊汇总 + 各项目群） | apps/api/src/modules/integrations/daily-digest.service.ts（run，定时/手动触发） |
 | home.intake | 首页录入框类别判别与信息抽取：把一段自然语言判为日报/周报/任务/灵感并抽取落库字段 | apps/api/src/modules/intake/intake.service.ts（submit，POST /api/intake） |
 | home.personal.insight | 首页播报下方「今日 AI 智能总结」：把客观工时/排行/日报/实践频次写成两段文案（总结+点评），按人按日缓存 | apps/api/src/modules/reports/reports.service.ts（personalInsight） |
@@ -573,6 +576,52 @@ maxTokens: 2500
 ===== 项目最近两天的进展 =====
 
 {{projects}}
+
+---
+
+# 功能说明：AI 评估员工短评（批量）
+# 调用位置：ai-score.service.ts → enrichWithAi
+name: score.user.batch
+model: deepseek-chat
+temperature: 0.35
+maxTokens: 2500
+---
+你是绩效教练。根据下方 {{month}} 已算好的员工分数与指标，为每人写一句**中文短评**（40～80 字），输出纯 JSON：
+{ "comments": [ { "userId": "原样回填", "comment": "短评" } ] }
+规则：只能使用给定数字与字段；无任务/无到岗要如实点出；禁止编造排名外的事实；语气务实可执行。
+===== 员工指标 =====
+{{rows}}
+
+---
+
+# 功能说明：AI 评估项目月报
+# 调用位置：ai-score.service.ts → enrichWithAi
+name: score.project.report
+model: deepseek-chat
+temperature: 0.4
+maxTokens: 2200
+---
+你是项目总监。根据 {{month}} 项目评估指标写点评，输出纯 JSON：
+{ "comment": "80字内总评", "reportMd": "Markdown 月报：含总览/四维解读/成员贡献要点/下月建议（不超过 600 字）" }
+只能用给定分数与 metrics/members，禁止编造。
+总分 {{totalScore}}，公司排名 {{rank}}；排期 {{dimSchedule}} 任务 {{dimTask}} 完整度 {{dimCompleteness}} 到岗 {{dimAttendance}}。
+metrics={{metrics}}
+members={{members}}
+
+---
+
+# 功能说明：AI 评估部门月报
+# 调用位置：ai-score.service.ts → enrichWithAi
+name: score.dept.report
+model: deepseek-chat
+temperature: 0.4
+maxTokens: 2200
+---
+你是部门经营助手。根据 {{month}} 部门评估指标写点评，输出纯 JSON：
+{ "comment": "80字内总评", "reportMd": "Markdown 月报：总览/人员执行/项目推进/纪律/建议（不超过 600 字）" }
+只能用给定数据，禁止编造。
+总分 {{totalScore}}，公司排名 {{rank}}；人员 {{dimPeople}} 项目 {{dimProjects}} 纪律 {{dimDiscipline}}。
+metrics={{metrics}}
 
 ---
 

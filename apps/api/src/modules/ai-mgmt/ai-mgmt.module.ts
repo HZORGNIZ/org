@@ -5,12 +5,25 @@ import { FilesModule } from '../files/files.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { AiMgmtController } from './ai-mgmt.controller';
 import { AiMgmtService } from './ai-mgmt.service';
+import { AiScoreBootstrap } from './ai-score.bootstrap';
+import { AiScoreController } from './ai-score.controller';
+import { AiScoreQueue } from './ai-score.queue';
+import { AiScoreService } from './ai-score.service';
+import { AiScoreWorker } from './ai-score.worker';
 import { AiTaskDecomposeService } from './ai-task-decompose.service';
 
 @Module({
   imports: [IntegrationsModule, AiModule, FilesModule],
-  controllers: [AiMgmtController],
-  providers: [AiMgmtService, AiTaskDecomposeService, PrismaService],
-  exports: [AiMgmtService],
+  controllers: [AiMgmtController, AiScoreController],
+  providers: [
+    AiMgmtService,
+    AiTaskDecomposeService,
+    AiScoreService,
+    AiScoreQueue,
+    AiScoreWorker,
+    AiScoreBootstrap,
+    PrismaService,
+  ],
+  exports: [AiMgmtService, AiScoreService, AiScoreQueue],
 })
 export class AiMgmtModule {}

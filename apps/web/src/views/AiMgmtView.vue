@@ -6,6 +6,23 @@
     </div>
 
     <el-tabs v-model="tab" @tab-change="onTabChange">
+      <!-- ========== AI 管理员工 / 项目 / 部门（综合评估） ========== -->
+      <el-tab-pane label="AI管理员工" name="score-users">
+        <div class="page-card">
+          <AiScoreAdminPanel focus="users" />
+        </div>
+      </el-tab-pane>
+      <el-tab-pane label="AI管理项目" name="score-projects">
+        <div class="page-card">
+          <AiScoreAdminPanel focus="projects" />
+        </div>
+      </el-tab-pane>
+      <el-tab-pane label="AI管理部门" name="score-depts">
+        <div class="page-card">
+          <AiScoreAdminPanel focus="depts" />
+        </div>
+      </el-tab-pane>
+
       <!-- ========== AI 任务管理 ========== -->
       <el-tab-pane label="AI 任务管理" name="tasks">
         <div class="page-card">
@@ -359,8 +376,9 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { aiMgmtApi } from '../api';
+import AiScoreAdminPanel from '../components/AiScoreAdminPanel.vue';
 
-const tab = ref('tasks');
+const tab = ref('score-users');
 const loading = ref(false);
 const loadingGroups = ref(false);
 const jobs = ref<any[]>([]);
