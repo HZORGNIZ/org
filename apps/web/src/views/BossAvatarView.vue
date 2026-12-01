@@ -2,10 +2,9 @@
   <div class="page">
     <div class="page-title">老板分身</div>
     <div class="muted tip">
-      管理员专属日程视图（原工作台「我的日程」）。
-      团队「近 7 天来公司」请用
-      <router-link to="/office-visits">到岗预约</router-link>
-      （开放可来时段 + 成员登记）。
+      管理员专属日程：用时间轴记事项与外出（不再管开放可约）。
+      团队来公司请用
+      <router-link to="/office-visits">到岗预约</router-link>。
     </div>
     <MyScheduleTab />
   </div>
