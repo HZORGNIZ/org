@@ -1,15 +1,20 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { Role } from '@prisma/client';
+import { CurrentUser, CurrentUserPayload } from '../../common/current-user.decorator';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { Roles } from '../../common/roles.decorator';
 import { AiJobPatch, AiMgmtService } from './ai-mgmt.service';
+import { AiTaskDecomposeService, DecomposeMode, ProposedTask } from './ai-task-decompose.service';
 
 /** AI 管理（仅系统管理员） */
 @Controller('ai-mgmt')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.ADMIN)
 export class AiMgmtController {
-  constructor(private aiMgmt: AiMgmtService) {}
+  constructor(
+    private aiMgmt: AiMgmtService,
+    private taskDecompose: AiTaskDecomposeService,
+  ) {}
 
   /** 定时任务列表 + 快捷预设 */
   @Get('jobs')
@@ -61,5 +66,37 @@ export class AiMgmtController {
   @Delete('groups/:id')
   deleteGroup(@Param('id') id: string) {
     return this.aiMgmt.deleteGroup(id);
+  }
+
+  // ---- AI 任务管理：一键分解 ----
+  /** 范围选项（部门 / 项目） */
+  @Get('task-decompose/options')
+  taskDecomposeOptions() {
+    return this.taskDecompose.options();
+  }
+
+  /** AI 预览分解（不落库） */
+  @Post('task-decompose/preview')
+  taskDecomposePreview(
+    @CurrentUser() me: CurrentUserPayload,
+    @Body()
+    body: {
+      mode?: DecomposeMode;
+      projectIds?: string[];
+      departmentId?: string | null;
+      pptNotes?: string;
+      extraHint?: string;
+    },
+  ) {
+    return this.taskDecompose.preview(me, body || {});
+  }
+
+  /** 确认创建任务并指派成员 */
+  @Post('task-decompose/commit')
+  taskDecomposeCommit(
+    @CurrentUser() me: CurrentUserPayload,
+    @Body() body: { tasks?: Array<Partial<ProposedTask>> },
+  ) {
+    return this.taskDecompose.commit(me, body || {});
   }
 }

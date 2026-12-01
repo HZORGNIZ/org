@@ -1,0 +1,560 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { CN_OFFSET_MS, fmtBeijingDate } from '../../common/beijing-time';
+import { CurrentUserPayload } from '../../common/current-user.decorator';
+import { PrismaService } from '../../common/prisma.service';
+import { AiService } from '../ai/ai.service';
+import { FilesService } from '../files/files.service';
+
+export type DecomposeMode = 'project' | 'department' | 'all';
+
+export type ProposedTask = {
+  key: string;
+  projectId: string;
+  projectName: string;
+  assigneeId: string;
+  assigneeName: string;
+  title: string;
+  description: string;
+  dueDate: string | null;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+  fromPhase?: string;
+};
+
+type ProjectPack = {
+  id: string;
+  name: string;
+  description: string;
+  startDate: string | null;
+  endDate: string | null;
+  scheduleText: string;
+  milestonesText: string;
+  docsText: string;
+  pptText: string;
+  members: { id: string; name: string; role: string }[];
+  ownerId: string;
+};
+
+/** AI 任务管理：按项目排期 + 需求/PPT 材料一键分解任务，并可批量落到成员名下 */
+@Injectable()
+export class AiTaskDecomposeService {
+  private readonly logger = new Logger(AiTaskDecomposeService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private ai: AiService,
+    private files: FilesService,
+  ) {}
+
+  private bjDateStr(v: Date | null | undefined): string | null {
+    if (!v) return null;
+    return fmtBeijingDate(v);
+  }
+
+  /** 范围选项：部门 + 进行中项目（含排期/成员数） */
+  async options() {
+    const [departments, projects] = await Promise.all([
+      this.prisma.department.findMany({
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          _count: { select: { members: true } },
+        },
+      }),
+      this.prisma.project.findMany({
+        where: { deletedAt: null, archived: false, status: { in: ['ACTIVE', 'PENDING'] } },
+        orderBy: { updatedAt: 'desc' },
+        take: 200,
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          startDate: true,
+          endDate: true,
+          owner: { select: { id: true, name: true } },
+          departments: { select: { department: { select: { id: true, name: true } } } },
+          _count: { select: { members: true, schedule: true, milestones: true } },
+        },
+      }),
+    ]);
+    return {
+      departments: departments.map((d) => ({
+        id: d.id,
+        name: d.name,
+        memberCount: d._count.members,
+      })),
+      projects: projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        status: p.status,
+        startDate: this.bjDateStr(p.startDate),
+        endDate: this.bjDateStr(p.endDate),
+        ownerName: p.owner?.name ?? '',
+        departmentNames: p.departments.map((x) => x.department.name).filter(Boolean),
+        memberCount: p._count.members + 1,
+        scheduleCount: p._count.schedule,
+        milestoneCount: p._count.milestones,
+      })),
+    };
+  }
+
+  /** 解析目标项目 ID 列表 */
+  private async resolveProjectIds(input: {
+    mode: DecomposeMode;
+    projectIds?: string[];
+    departmentId?: string | null;
+  }): Promise<string[]> {
+    const mode = input.mode;
+    if (mode === 'project') {
+      const ids = [...new Set((input.projectIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+      if (!ids.length) throw new BadRequestException('请至少选择一个项目');
+      return ids.slice(0, 30);
+    }
+
+    let memberIds: string[] = [];
+    if (mode === 'department') {
+      const deptId = String(input.departmentId || '').trim();
+      if (!deptId) throw new BadRequestException('请选择部门');
+      const members = await this.prisma.user.findMany({
+        where: { departmentId: deptId, active: true },
+        select: { id: true },
+      });
+      memberIds = members.map((m) => m.id);
+      if (!memberIds.length) throw new BadRequestException('该部门暂无在职成员');
+    } else {
+      // 全员：所有在职账号参与/负责的进行中项目
+      const all = await this.prisma.user.findMany({
+        where: { active: true },
+        select: { id: true },
+        take: 500,
+      });
+      memberIds = all.map((m) => m.id);
+    }
+
+    const rows = await this.prisma.project.findMany({
+      where: {
+        deletedAt: null,
+        archived: false,
+        status: { in: ['ACTIVE', 'PENDING'] },
+        OR: [{ ownerId: { in: memberIds } }, { members: { some: { userId: { in: memberIds } } } }],
+      },
+      select: { id: true },
+      take: 40,
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (!rows.length) throw new BadRequestException('所选范围内没有可分解的进行中项目');
+    return rows.map((r) => r.id);
+  }
+
+  /** 拉取单项目上下文（排期 + 里程碑 + 需求/PPT 材料文本） */
+  private async loadProjectPack(projectId: string, pptNotes: string): Promise<ProjectPack | null> {
+    const p = await this.prisma.project.findFirst({
+      where: { id: projectId, deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        startDate: true,
+        endDate: true,
+        ownerId: true,
+        requirementDocIds: true,
+        owner: { select: { id: true, name: true, active: true } },
+        members: {
+          select: {
+            user: { select: { id: true, name: true, role: true, active: true } },
+          },
+        },
+        schedule: { orderBy: [{ sortOrder: 'asc' }, { startDate: 'asc' }] },
+        milestones: { orderBy: { dueDate: 'asc' } },
+      },
+    });
+    if (!p) return null;
+
+    const membersMap = new Map<string, { id: string; name: string; role: string }>();
+    if (p.owner && p.owner.active !== false) {
+      membersMap.set(p.owner.id, { id: p.owner.id, name: p.owner.name, role: '负责人' });
+    }
+    for (const m of p.members) {
+      if (!m.user || m.user.active === false) continue;
+      if (!membersMap.has(m.user.id)) {
+        membersMap.set(m.user.id, { id: m.user.id, name: m.user.name, role: '成员' });
+      }
+    }
+    const members = [...membersMap.values()];
+
+    const scheduleText = p.schedule.length
+      ? p.schedule
+          .map(
+            (s, i) =>
+              `${i + 1}. ${s.name} ${this.bjDateStr(s.startDate)}~${this.bjDateStr(s.endDate)} [${s.status}]${s.note ? ' 备注:' + s.note : ''}`,
+          )
+          .join('\n')
+      : '（暂无排期阶段）';
+
+    const milestonesText = p.milestones.length
+      ? p.milestones.map((m, i) => `${i + 1}. ${m.name} 到期 ${this.bjDateStr(m.dueDate)}${m.description ? ' · ' + m.description : ''}`).join('\n')
+      : '（暂无里程碑）';
+
+    // 需求文档 + 项目空间里名字像 PPT 的文件
+    const reqDocs = p.requirementDocIds.length
+      ? await this.prisma.documentFile.findMany({
+          where: { id: { in: p.requirementDocIds } },
+          select: { id: true, name: true, mimeType: true, fileKey: true, note: true },
+        })
+      : [];
+    const pptLike = await this.prisma.documentFile.findMany({
+      where: {
+        projectId: p.id,
+        OR: [
+          { name: { contains: '.ppt' } },
+          { name: { contains: '.PPT' } },
+          { name: { contains: 'PPT' } },
+          { mimeType: { contains: 'presentation' } },
+        ],
+      },
+      take: 8,
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, name: true, mimeType: true, fileKey: true, note: true },
+    });
+    const docMap = new Map<string, (typeof reqDocs)[0]>();
+    for (const d of [...reqDocs, ...pptLike]) docMap.set(d.id, d);
+    const docs = [...docMap.values()];
+
+    const docsText = docs.length
+      ? docs.map((d) => `- ${d.name}${d.note ? '（' + d.note + '）' : ''}`).join('\n')
+      : '（无需求/PPT 附件）';
+
+    const extracted: string[] = [];
+    for (const d of docs.slice(0, 4)) {
+      const text = await this.extractDocText(d.fileKey, d.name, d.mimeType);
+      if (text) extracted.push(`【${d.name}】\n${text}`);
+    }
+    if (pptNotes.trim()) extracted.unshift(`【人工补充的 PPT/方案要点】\n${pptNotes.trim().slice(0, 4000)}`);
+    const pptText = extracted.length ? extracted.join('\n\n').slice(0, 8000) : '（暂无 PPT/方案正文，仅依据排期与项目描述分解）';
+
+    return {
+      id: p.id,
+      name: p.name,
+      description: (p.description || '').trim() || '（无描述）',
+      startDate: this.bjDateStr(p.startDate),
+      endDate: this.bjDateStr(p.endDate),
+      scheduleText,
+      milestonesText,
+      docsText,
+      pptText,
+      members,
+      ownerId: p.ownerId,
+    };
+  }
+
+  /** 尽量抽取 docx / pptx 文本；失败则返回空 */
+  private async extractDocText(fileKey: string, name: string, mimeType: string): Promise<string> {
+    const lower = (name || '').toLowerCase();
+    const isDocx = lower.endsWith('.docx') || mimeType.includes('wordprocessingml');
+    const isPptx = lower.endsWith('.pptx') || mimeType.includes('presentationml');
+    if (!isDocx && !isPptx) return '';
+    const buf = await this.files.download(fileKey);
+    if (!buf?.length) return '';
+    try {
+      if (isDocx) {
+        const mammoth = require('mammoth');
+        const { value } = await mammoth.extractRawText({ buffer: buf });
+        return String(value || '')
+          .replace(/\s+\n/g, '\n')
+          .trim()
+          .slice(0, 3000);
+      }
+      // pptx：zip 内 ppt/slides/slideN.xml，用系统 unzip 抽文本（服务器 Linux 常见）
+      return await this.extractPptxText(buf);
+    } catch (e: any) {
+      this.logger.warn(`抽取文档文本失败 ${name}: ${e?.message || e}`);
+      return '';
+    }
+  }
+
+  private async extractPptxText(buf: Buffer): Promise<string> {
+    const fs = await import('fs/promises');
+    const os = await import('os');
+    const path = await import('path');
+    const { execFile } = await import('child_process');
+    const { promisify } = await import('util');
+    const execFileAsync = promisify(execFile);
+    const tmp = path.join(os.tmpdir(), `ppt-${Date.now()}-${Math.random().toString(36).slice(2)}.pptx`);
+    try {
+      await fs.writeFile(tmp, buf);
+      const { stdout } = await execFileAsync('unzip', ['-p', tmp, 'ppt/slides/*.xml'], {
+        maxBuffer: 8 * 1024 * 1024,
+        shell: false,
+      }).catch(async () => {
+        // 通配失败时列出 slide 再逐个抽
+        const { stdout: list } = await execFileAsync('unzip', ['-Z1', tmp], { maxBuffer: 2 * 1024 * 1024 });
+        const slides = String(list)
+          .split('\n')
+          .map((s) => s.trim())
+          .filter((s) => /^ppt\/slides\/slide\d+\.xml$/i.test(s))
+          .slice(0, 30);
+        let all = '';
+        for (const s of slides) {
+          const { stdout: xml } = await execFileAsync('unzip', ['-p', tmp, s], { maxBuffer: 2 * 1024 * 1024 });
+          all += xml + '\n';
+        }
+        return { stdout: all };
+      });
+      const text = String(stdout || '')
+        .replace(/<a:t[^>]*>/g, '')
+        .replace(/<\/a:t>/g, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{2,}/g, '\n')
+        .trim();
+      return text.slice(0, 3000);
+    } finally {
+      await fs.unlink(tmp).catch(() => undefined);
+    }
+  }
+
+  private memberListText(members: ProjectPack['members']) {
+    return members.map((m) => `${m.name}(${m.id})[${m.role}]`).join('、') || '（无成员）';
+  }
+
+  private normalizeDue(raw: unknown, fallbackEnd: string | null, i: number, n: number): string | null {
+    const s = String(raw ?? '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    if (fallbackEnd && /^\d{4}-\d{2}-\d{2}$/.test(fallbackEnd)) return fallbackEnd;
+    const today = new Date(Date.now() + CN_OFFSET_MS);
+    const add = Math.max(1, Math.round(((i + 1) / Math.max(1, n)) * 14));
+    today.setUTCDate(today.getUTCDate() + add);
+    return today.toISOString().slice(0, 10);
+  }
+
+  private pickAssignee(
+    preferredName: string | undefined,
+    preferredId: string | undefined,
+    members: ProjectPack['members'],
+    ownerId: string,
+  ) {
+    if (preferredId && members.some((m) => m.id === preferredId)) {
+      const hit = members.find((m) => m.id === preferredId)!;
+      return hit;
+    }
+    if (preferredName) {
+      const name = preferredName.trim();
+      const hit = members.find((m) => m.name === name || m.name.includes(name) || name.includes(m.name));
+      if (hit) return hit;
+    }
+    return members.find((m) => m.id === ownerId) || members[0];
+  }
+
+  /** AI 预览：不落库 */
+  async preview(
+    _me: CurrentUserPayload,
+    body: {
+      mode?: DecomposeMode;
+      projectIds?: string[];
+      departmentId?: string | null;
+      pptNotes?: string;
+      extraHint?: string;
+    },
+  ) {
+    const mode = (body.mode || 'project') as DecomposeMode;
+    if (!['project', 'department', 'all'].includes(mode)) throw new BadRequestException('mode 无效');
+    const projectIds = await this.resolveProjectIds({
+      mode,
+      projectIds: body.projectIds,
+      departmentId: body.departmentId,
+    });
+    const pptNotes = String(body.pptNotes || '').trim();
+    const extraHint = String(body.extraHint || '').trim().slice(0, 1000);
+
+    const packs: ProjectPack[] = [];
+    for (const id of projectIds) {
+      const pack = await this.loadProjectPack(id, pptNotes);
+      if (pack) packs.push(pack);
+    }
+    if (!packs.length) throw new BadRequestException('没有可分解的项目');
+
+    const tasks: ProposedTask[] = [];
+    let degradedCount = 0;
+    // 控制并发，避免一次打爆 AI
+    const concurrency = 3;
+    for (let i = 0; i < packs.length; i += concurrency) {
+      const batch = packs.slice(i, i + concurrency);
+      const parts = await Promise.all(batch.map((pack) => this.decomposeOne(pack, extraHint)));
+      for (const part of parts) {
+        if (part.degraded) degradedCount += 1;
+        tasks.push(...part.tasks);
+      }
+    }
+
+    return {
+      mode,
+      projectCount: packs.length,
+      taskCount: tasks.length,
+      degradedCount,
+      tasks,
+      projects: packs.map((p) => ({
+        id: p.id,
+        name: p.name,
+        memberCount: p.members.length,
+        hasSchedule: !p.scheduleText.includes('暂无'),
+        hasPpt: !p.pptText.includes('暂无 PPT'),
+      })),
+    };
+  }
+
+  private async decomposeOne(pack: ProjectPack, extraHint: string) {
+    const ai = await this.ai.generateJson<{
+      tasks?: Array<{
+        title?: string;
+        description?: string;
+        dueDate?: string;
+        assigneeName?: string;
+        assigneeId?: string;
+        priority?: string;
+        fromPhase?: string;
+      }>;
+    }>('project.task.decompose', {
+      projectName: pack.name,
+      description: pack.description,
+      startDate: pack.startDate || '未定',
+      endDate: pack.endDate || '未定',
+      schedule: pack.scheduleText,
+      milestones: pack.milestonesText,
+      docs: pack.docsText,
+      ppt: pack.pptText,
+      members: this.memberListText(pack.members),
+      extraHint: extraHint || '无',
+    });
+
+    let degraded = false;
+    let raw = ai?.tasks || [];
+    if (!raw.length) {
+      degraded = true;
+      // 兜底：按排期阶段各建一条给负责人
+      const phaseLines = pack.scheduleText
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => /^\d+\./.test(l));
+      if (phaseLines.length) {
+        raw = phaseLines.map((line) => {
+          const name = line.replace(/^\d+\.\s*/, '').split(/\s+\d{4}-/)[0] || '阶段任务';
+          const endMatch = line.match(/(\d{4}-\d{2}-\d{2})(?!.*\d{4}-\d{2}-\d{2})/);
+          return {
+            title: `推进「${name.trim()}」`,
+            description: `依据项目排期自动生成：${line}`,
+            dueDate: endMatch?.[1] || pack.endDate || undefined,
+            assigneeId: pack.ownerId,
+            priority: 'MEDIUM',
+            fromPhase: name.trim(),
+          };
+        });
+      } else {
+        raw = [
+          {
+            title: `推进项目「${pack.name}」本期工作`,
+            description: '暂无排期，请按项目目标拆分执行并补充排期。',
+            dueDate: pack.endDate || undefined,
+            assigneeId: pack.ownerId,
+            priority: 'MEDIUM',
+          },
+        ];
+      }
+    }
+
+    const prios = new Set(['LOW', 'MEDIUM', 'HIGH', 'URGENT']);
+    const tasks: ProposedTask[] = [];
+    raw.forEach((t, idx) => {
+      const title = String(t?.title || '').trim();
+      if (!title) return;
+      const who = this.pickAssignee(t?.assigneeName, t?.assigneeId, pack.members, pack.ownerId);
+      if (!who) return;
+      const prio = String(t?.priority || 'MEDIUM').toUpperCase();
+      tasks.push({
+        key: `${pack.id}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        projectId: pack.id,
+        projectName: pack.name,
+        assigneeId: who.id,
+        assigneeName: who.name,
+        title: title.slice(0, 120),
+        description: String(t?.description || '').trim().slice(0, 1000),
+        dueDate: this.normalizeDue(t?.dueDate, pack.endDate, idx, raw.length),
+        priority: (prios.has(prio) ? prio : 'MEDIUM') as ProposedTask['priority'],
+        fromPhase: String(t?.fromPhase || '').trim() || undefined,
+      });
+    });
+    return { tasks, degraded };
+  }
+
+  /** 确认创建：把预览任务落到看板并指派成员 */
+  async commit(
+    me: CurrentUserPayload,
+    body: { tasks?: Array<Partial<ProposedTask>> },
+  ) {
+    const list = Array.isArray(body.tasks) ? body.tasks : [];
+    if (!list.length) throw new BadRequestException('没有可创建的任务');
+    if (list.length > 300) throw new BadRequestException('单次最多创建 300 条任务');
+
+    const boardCache = new Map<string, { boardId: string | null; columnId: string | null }>();
+    const resolveBoard = async (projectId: string) => {
+      const hit = boardCache.get(projectId);
+      if (hit) return hit;
+      const board = await this.prisma.kanbanBoard.findFirst({
+        where: { projectId },
+        orderBy: { createdAt: 'asc' },
+        include: { columns: { orderBy: { sortOrder: 'asc' }, take: 1 } },
+      });
+      const info = { boardId: board?.id ?? null, columnId: board?.columns?.[0]?.id ?? null };
+      boardCache.set(projectId, info);
+      return info;
+    };
+
+    const created: { id: string; title: string; projectId: string; assigneeId: string }[] = [];
+    for (const t of list) {
+      const title = String(t?.title || '').trim();
+      const projectId = String(t?.projectId || '').trim();
+      const assigneeId = String(t?.assigneeId || '').trim();
+      if (!title || !projectId || !assigneeId) continue;
+
+      const project = await this.prisma.project.findFirst({
+        where: { id: projectId, deletedAt: null, archived: false },
+        select: {
+          id: true,
+          ownerId: true,
+          members: { select: { userId: true } },
+        },
+      });
+      if (!project) continue;
+      const ok =
+        project.ownerId === assigneeId || project.members.some((m) => m.userId === assigneeId);
+      if (!ok) {
+        throw new BadRequestException(`「${title}」的负责人不是项目成员，请调整后再创建`);
+      }
+
+      const board = await resolveBoard(projectId);
+      const due =
+        t?.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(String(t.dueDate).slice(0, 10))
+          ? new Date(`${String(t.dueDate).slice(0, 10)}T00:00:00`)
+          : null;
+      const prio = String(t?.priority || 'MEDIUM').toUpperCase();
+      const priority = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'].includes(prio) ? prio : 'MEDIUM';
+      const row = await this.prisma.task.create({
+        data: {
+          projectId,
+          boardId: board.boardId,
+          columnId: board.columnId,
+          title: title.slice(0, 120),
+          description: String(t?.description || '').trim() || null,
+          assigneeId,
+          creatorId: me.id,
+          status: 'TODO',
+          priority: priority as any,
+          dueDate: due,
+        },
+      });
+      created.push({ id: row.id, title: row.title, projectId, assigneeId });
+    }
+
+    if (!created.length) throw new BadRequestException('没有有效任务可创建');
+    return { created: created.length, tasks: created };
+  }
+}

@@ -5,7 +5,146 @@
       <el-button text type="primary" :loading="loading" @click="reload">刷新</el-button>
     </div>
 
-    <el-tabs v-model="tab">
+    <el-tabs v-model="tab" @tab-change="onTabChange">
+      <!-- ========== AI 任务管理 ========== -->
+      <el-tab-pane label="AI 任务管理" name="tasks">
+        <div class="page-card">
+          <div class="muted tip">
+            根据项目<strong>排期计划</strong>与立项/项目里的<strong>需求文档、PPT</strong>（可再粘贴方案要点），AI 一键拆成可执行任务并指派成员。支持按项目批量、按部门、或全员范围分解；确认后自动写入各项目任务看板。
+          </div>
+
+          <el-form label-position="top" class="td-form">
+            <el-form-item label="分解范围">
+              <el-radio-group v-model="td.mode" @change="onTdModeChange">
+                <el-radio-button value="project">按项目</el-radio-button>
+                <el-radio-button value="department">按部门</el-radio-button>
+                <el-radio-button value="all">全员相关项目</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+
+            <el-form-item v-if="td.mode === 'project'" label="选择项目（可多选）">
+              <el-select
+                v-model="td.projectIds"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                placeholder="选择要分解的项目"
+                class="full"
+              >
+                <el-option
+                  v-for="p in tdOptions.projects"
+                  :key="p.id"
+                  :label="`${p.name}（排期${p.scheduleCount} · 成员${p.memberCount}）`"
+                  :value="p.id"
+                />
+              </el-select>
+            </el-form-item>
+
+            <el-form-item v-if="td.mode === 'department'" label="选择部门">
+              <el-select v-model="td.departmentId" filterable placeholder="选择部门" class="full">
+                <el-option
+                  v-for="d in tdOptions.departments"
+                  :key="d.id"
+                  :label="`${d.name}（${d.memberCount}人）`"
+                  :value="d.id"
+                />
+              </el-select>
+            </el-form-item>
+
+            <el-form-item label="PPT / 方案要点（可选，推荐粘贴关键页文字）">
+              <el-input
+                v-model="td.pptNotes"
+                type="textarea"
+                :rows="4"
+                maxlength="4000"
+                show-word-limit
+                placeholder="若系统未能自动抽取 PPT 正文，可在此粘贴目标、里程碑、分工等要点，会一并交给 AI"
+              />
+            </el-form-item>
+
+            <el-form-item label="额外要求（可选）">
+              <el-input
+                v-model="td.extraHint"
+                type="textarea"
+                :rows="2"
+                maxlength="1000"
+                show-word-limit
+                placeholder="例如：优先拆近两周可完成的任务；测试同学多承担联调验收"
+              />
+            </el-form-item>
+
+            <div class="td-actions">
+              <el-button type="primary" :loading="tdPreviewing" @click="runTdPreview">AI 一键分解（预览）</el-button>
+              <el-button
+                type="success"
+                :disabled="!tdTasks.length"
+                :loading="tdCommitting"
+                @click="runTdCommit"
+              >确认创建并指派（{{ tdTasks.length }}）</el-button>
+              <el-button text :disabled="!tdTasks.length" @click="tdTasks = []">清空预览</el-button>
+            </div>
+          </el-form>
+
+          <div v-if="tdMeta" class="td-meta muted">
+            覆盖 {{ tdMeta.projectCount }} 个项目 · 生成 {{ tdMeta.taskCount }} 条任务
+            <span v-if="tdMeta.degradedCount">· 其中 {{ tdMeta.degradedCount }} 个项目 AI 降级为按排期兜底</span>
+          </div>
+
+          <el-table
+            v-if="tdTasks.length"
+            :data="tdTasks"
+            size="small"
+            class="td-table"
+            max-height="520"
+            empty-text="暂无预览任务"
+          >
+            <el-table-column label="项目" prop="projectName" min-width="140" show-overflow-tooltip />
+            <el-table-column label="负责人" min-width="110">
+              <template #default="{ row }">
+                <el-input v-model="row.assigneeName" size="small" disabled />
+              </template>
+            </el-table-column>
+            <el-table-column label="任务标题" min-width="200">
+              <template #default="{ row }">
+                <el-input v-model="row.title" size="small" />
+              </template>
+            </el-table-column>
+            <el-table-column label="说明" min-width="220">
+              <template #default="{ row }">
+                <el-input v-model="row.description" size="small" />
+              </template>
+            </el-table-column>
+            <el-table-column label="截止日" width="150">
+              <template #default="{ row }">
+                <el-date-picker
+                  v-model="row.dueDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  size="small"
+                  style="width: 130px"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="优先级" width="110">
+              <template #default="{ row }">
+                <el-select v-model="row.priority" size="small">
+                  <el-option label="低" value="LOW" />
+                  <el-option label="中" value="MEDIUM" />
+                  <el-option label="高" value="HIGH" />
+                  <el-option label="紧急" value="URGENT" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="" width="70" fixed="right">
+              <template #default="{ $index }">
+                <el-button text type="danger" size="small" @click="tdTasks.splice($index, 1)">删</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
+
       <!-- ========== 定时任务 ========== -->
       <el-tab-pane label="定时任务" name="jobs">
         <div class="page-card">
@@ -221,7 +360,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { aiMgmtApi } from '../api';
 
-const tab = ref('jobs');
+const tab = ref('tasks');
 const loading = ref(false);
 const loadingGroups = ref(false);
 const jobs = ref<any[]>([]);
@@ -245,6 +384,98 @@ const createForm = reactive({
 const groupOptions = computed(() => groups.value || []);
 /** 新增时优先挑尚未入库（无 id）的群；已入库的仍可选以便确认 */
 const pickableGroups = computed(() => groups.value || []);
+
+// ---- AI 任务管理 ----
+const tdOptions = reactive<{ departments: any[]; projects: any[] }>({ departments: [], projects: [] });
+const td = reactive({
+  mode: 'project' as 'project' | 'department' | 'all',
+  projectIds: [] as string[],
+  departmentId: '' as string,
+  pptNotes: '',
+  extraHint: '',
+});
+const tdTasks = ref<any[]>([]);
+const tdMeta = ref<any>(null);
+const tdPreviewing = ref(false);
+const tdCommitting = ref(false);
+const tdOptionsLoaded = ref(false);
+
+async function loadTdOptions() {
+  try {
+    const r = await aiMgmtApi.taskDecomposeOptions();
+    tdOptions.departments = r?.departments || [];
+    tdOptions.projects = r?.projects || [];
+    tdOptionsLoaded.value = true;
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '任务分解选项加载失败');
+  }
+}
+
+function onTdModeChange() {
+  tdTasks.value = [];
+  tdMeta.value = null;
+}
+
+function onTabChange(name: string | number) {
+  if (String(name) === 'tasks' && !tdOptionsLoaded.value) loadTdOptions();
+}
+
+async function runTdPreview() {
+  if (td.mode === 'project' && !td.projectIds.length) {
+    ElMessage.warning('请先选择项目');
+    return;
+  }
+  if (td.mode === 'department' && !td.departmentId) {
+    ElMessage.warning('请先选择部门');
+    return;
+  }
+  tdPreviewing.value = true;
+  try {
+    const r = await aiMgmtApi.taskDecomposePreview({
+      mode: td.mode,
+      projectIds: td.mode === 'project' ? td.projectIds : undefined,
+      departmentId: td.mode === 'department' ? td.departmentId : undefined,
+      pptNotes: td.pptNotes,
+      extraHint: td.extraHint,
+    });
+    tdTasks.value = Array.isArray(r?.tasks) ? r.tasks : [];
+    tdMeta.value = {
+      projectCount: r?.projectCount ?? 0,
+      taskCount: r?.taskCount ?? tdTasks.value.length,
+      degradedCount: r?.degradedCount ?? 0,
+    };
+    if (!tdTasks.value.length) ElMessage.warning('没有生成任务，请补充排期或 PPT 要点后再试');
+    else ElMessage.success(`已生成 ${tdTasks.value.length} 条预览任务，确认无误后点击创建`);
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || 'AI 分解失败');
+  } finally {
+    tdPreviewing.value = false;
+  }
+}
+
+async function runTdCommit() {
+  if (!tdTasks.value.length) return;
+  try {
+    await ElMessageBox.confirm(
+      `将创建 ${tdTasks.value.length} 条任务并指派给对应成员，确定继续？`,
+      '确认创建任务',
+      { type: 'warning' },
+    );
+  } catch {
+    return;
+  }
+  tdCommitting.value = true;
+  try {
+    const r = await aiMgmtApi.taskDecomposeCommit({ tasks: tdTasks.value });
+    ElMessage.success(`已创建 ${r?.created ?? 0} 条任务`);
+    tdTasks.value = [];
+    tdMeta.value = null;
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '创建失败');
+  } finally {
+    tdCommitting.value = false;
+  }
+}
 
 function freqLabel(f: string) {
   return f === 'weekly' ? '按周' : f === 'monthly' ? '按月' : f === 'window' ? '检查窗口' : '按日';
@@ -307,7 +538,9 @@ async function loadGroups() {
 }
 
 async function reload() {
-  await Promise.all([loadJobs(), loadGroups()]);
+  const ops = [loadJobs(), loadGroups()];
+  if (tab.value === 'tasks') ops.push(loadTdOptions());
+  await Promise.all(ops);
 }
 
 async function patchJob(job: any, patch: any) {
@@ -476,7 +709,10 @@ async function removeGroup(row: any) {
   await loadGroups();
 }
 
-onMounted(reload);
+onMounted(() => {
+  reload();
+  loadTdOptions();
+});
 </script>
 
 <style scoped>
@@ -484,6 +720,22 @@ onMounted(reload);
   margin-bottom: 12px;
   font-size: 13px;
   line-height: 1.6;
+}
+.td-form {
+  max-width: 920px;
+}
+.td-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.td-meta {
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.td-table {
+  width: 100%;
 }
 .job-card {
   border: 1px solid #e8eef6;

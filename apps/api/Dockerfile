@@ -14,7 +14,8 @@ RUN pnpm --filter api db:generate && pnpm --filter api build
 FROM node:22-alpine
 # gcompat: 宿主机 dws CLI（dingtalk-workspace-cli）的 vendor/dws 是 glibc ELF，
 # alpine 默认 musl 无 /lib64/ld-linux-x86-64.so.2，缺它 exec 报 ENOENT
-RUN apk add --no-cache gcompat libstdc++
+# unzip：AI 任务管理抽取 pptx 正文；gcompat：宿主机 dws CLI（glibc）兼容
+RUN apk add --no-cache gcompat libstdc++ unzip
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/apps/api/package.json apps/api/package.json

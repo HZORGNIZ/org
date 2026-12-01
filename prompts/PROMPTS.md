@@ -32,6 +32,7 @@
 | chat.detect.report | 群消息报告识别：判断单条真人发言本身就是一篇日报/周报（是则自动录入为报告） | apps/api/src/modules/integrations/chat-report-sync.service.ts（syncDailyFragments 内识别步骤） |
 | task.breakdown | （预留）任务拆解：把工作目标拆为可执行任务，当前无功能调用 | 暂无调用 |
 | pbc.tasks | PBC 任务分解：把成员整月 PBC 事项拆为多条带建议截止日的任务（管理/负责人确认后建为项目任务） | apps/api/src/modules/pbc/pbc.service.ts（decompose） |
+| project.task.decompose | 项目 AI 一键分解任务：结合排期计划 + 需求/PPT 材料，拆成可指派成员的任务列表（AI 管理确认后落库） | apps/api/src/modules/ai-mgmt/ai-task-decompose.service.ts（preview） |
 | digest.daily | 每日团队进展总结：AI 浓缩各项目最近两天进展 + 生成金句（20:00 私聊汇总 + 各项目群） | apps/api/src/modules/integrations/daily-digest.service.ts（run，定时/手动触发） |
 | home.intake | 首页录入框类别判别与信息抽取：把一段自然语言判为日报/周报/任务/灵感并抽取落库字段 | apps/api/src/modules/intake/intake.service.ts（submit，POST /api/intake） |
 | home.personal.insight | 首页播报下方「今日 AI 智能总结」：把客观工时/排行/日报/实践频次写成两段文案（总结+点评），按人按日缓存 | apps/api/src/modules/reports/reports.service.ts（personalInsight） |
@@ -572,6 +573,62 @@ maxTokens: 2500
 ===== 项目最近两天的进展 =====
 
 {{projects}}
+
+---
+
+# 功能说明：项目 AI 一键分解任务（排期 + PPT/需求材料 → 可指派成员的任务列表；AI 管理确认后落库）
+# 调用位置：ai-task-decompose.service.ts → preview（AI 管理 → AI 任务管理）
+# 注意：必须用 deepseek-chat，避免 reasoning 占满预算
+name: project.task.decompose
+model: deepseek-chat
+temperature: 0.35
+maxTokens: 3500
+---
+你是资深项目经理。请根据「项目排期计划 + 需求/PPT 材料 + 成员名单」，把工作拆成**可立即指派执行的任务列表**，输出**纯 JSON**：
+{
+  "tasks": [
+    {
+      "title": "任务标题（动词开头，简洁可执行）",
+      "description": "说明与验收标准（1-3 句）",
+      "dueDate": "YYYY-MM-DD",
+      "assigneeName": "成员姓名（必须从成员名单中选）",
+      "assigneeId": "成员 id（若名单里带了 id 请原样回填）",
+      "priority": "LOW | MEDIUM | HIGH | URGENT",
+      "fromPhase": "对应的排期阶段名（可选）"
+    }
+  ]
+}
+
+【硬性规则】
+1. 只依据给定材料，禁止编造项目里没有的功能或人员
+2. 任务数量建议 4～12 条；覆盖主要排期阶段与 PPT/需求中的关键交付物，不要碎成过细的琐事
+3. dueDate 尽量落在对应阶段结束日或项目计划期内；格式必须 YYYY-MM-DD
+4. assigneeName / assigneeId 必须从成员名单里选；无法判断时指派给负责人
+5. 成员工作量尽量均衡，不要全部堆给一个人（除非成员只有一人）
+6. 使用简体中文；title 不超过 40 字
+
+===== 项目 =====
+名称：{{projectName}}
+计划期：{{startDate}} ~ {{endDate}}
+描述：{{description}}
+
+===== 排期计划 =====
+{{schedule}}
+
+===== 里程碑 =====
+{{milestones}}
+
+===== 需求/附件清单 =====
+{{docs}}
+
+===== PPT / 方案要点 =====
+{{ppt}}
+
+===== 可指派成员（姓名(id)[角色]） =====
+{{members}}
+
+===== 额外要求 =====
+{{extraHint}}
 
 ---
 

@@ -1366,6 +1366,18 @@ export const aiMgmtApi = {
   upsertAlias: (data: { conversationId: string; alias: string; displayName?: string }) =>
     api.put<any>('/ai-mgmt/groups/alias', data),
   deleteGroup: (id: string) => api.del(`/ai-mgmt/groups/${id}`),
+  /** AI 任务管理：范围选项 */
+  taskDecomposeOptions: () => api.get<any>('/ai-mgmt/task-decompose/options'),
+  /** AI 一键分解预览（不落库） */
+  taskDecomposePreview: (data: {
+    mode: 'project' | 'department' | 'all';
+    projectIds?: string[];
+    departmentId?: string | null;
+    pptNotes?: string;
+    extraHint?: string;
+  }) => api.post<any>('/ai-mgmt/task-decompose/preview', data),
+  /** 确认创建并指派 */
+  taskDecomposeCommit: (data: { tasks: any[] }) => api.post<any>('/ai-mgmt/task-decompose/commit', data),
 };
 
 // ---------- 到岗预约（近 7 天开放可来 + 成员登记） ----------
