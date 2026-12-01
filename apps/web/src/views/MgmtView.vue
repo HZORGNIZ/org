@@ -192,7 +192,7 @@
           <b>{{ activeDayCount }}</b> 天 · 人次
           <b>{{ personData.monthCount }}</b> · 合计工时
           <b>{{ personData.monthHours }}</b> 小时
-          <span class="att-hint">口径：已发布日报且工时 &gt; 0</span>
+          <span class="att-hint">口径：已发布日报；未填工时按 1 小时计，显式 0 不计</span>
         </template>
         <template v-else-if="entityData && tab !== 'attendance'">
           {{ entityData.month }} · 有到岗
@@ -203,8 +203,8 @@
           <span class="att-hint">
             {{
               tab === 'department'
-                ? '口径：已发布日报且工时 > 0，按当前所属部门'
-                : '口径：已发布日报且工时 > 0；优先日报归属项目，否则按项目名册（含负责人）计入各所属项目'
+                ? '口径：已发布日报；未填工时按 1 小时计；按当前所属部门'
+                : '口径：已发布日报；未填工时按 1 小时计；优先日报归属项目，否则按项目名册（含负责人）计入各所属项目'
             }}
           </span>
           <div v-if="entityData.entities.length" class="entity-chips">

@@ -82,10 +82,10 @@
               :step="0.5"
               :precision="1"
               controls-position="right"
-              placeholder="如 8"
+              placeholder="默认 1"
               style="width: 130px"
             />
-            <span class="muted hours-tip">必须上报今天干了多少小时；确实没投入就填 0（漏填按 0 小时记录）</span>
+            <span class="muted hours-tip">默认 1 小时，可改；确实没投入填 0</span>
           </div>
         </div>
         <div class="daily-actions">
@@ -657,7 +657,7 @@
               :disabled="!canEditReport(current)"
               placeholder="必填"
             />
-            <span class="muted tip">小时；参与每周工时排名发群（0 表示当天没投入）</span>
+            <span class="muted tip">小时；未填按 1 小时计，0 表示当天没投入</span>
           </div>
         </template>
         <!-- AI 聚合生成日报：结构化预览 + 手动补充 -->
@@ -806,8 +806,8 @@ const saving = ref(false);
 const dailyDone = ref('');
 const dailyPlan = ref('');
 const dailyIssue = ref('');
-/** 当日工时（人工填写，空=交给 AI 从正文识别） */
-const dailyHours = ref<number | null>(null);
+/** 当日工时（默认起步 1 小时；可改，0=当天没投入） */
+const dailyHours = ref<number | null>(1);
 const submittingDaily = ref(false);
 const lastResult = ref<any>(null);
 
@@ -935,13 +935,10 @@ async function submitDaily() {
     ElMessage.warning('请先填写或说出日报内容');
     return;
   }
-  if (dailyHours.value === null || dailyHours.value === undefined) {
-    ElMessage.warning('请先填写当日工时（小时）；确实没投入也请填 0');
-    return;
-  }
+  const hoursToSubmit = dailyHours.value === null || dailyHours.value === undefined ? 1 : dailyHours.value;
   submittingDaily.value = true;
   try {
-    const res: any = await reportsApi.submitDaily(text, dailyHours.value);
+    const res: any = await reportsApi.submitDaily(text, hoursToSubmit);
     lastResult.value = res;
     const bk: any[] = res?.backfill || [];
     const bkMsg = bk.length
@@ -951,7 +948,7 @@ async function submitDaily() {
     dailyDone.value = '';
     dailyPlan.value = '';
     dailyIssue.value = '';
-    dailyHours.value = null;
+    dailyHours.value = 1;
     loadList();
   } finally {
     submittingDaily.value = false;

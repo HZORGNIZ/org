@@ -27,10 +27,13 @@ export function weeklyScopeKey(scope?: WeeklyScope | null): string {
 /** BOSS 归口项目名：杨力/书书（rankExcludedUserIds 名单）的日报/周报仅在此项目展示，其他项目视图一律过滤 */
 const BOSS_PROJECT_NAME = '项目push';
 
+/** 日报未填工时时的默认起步值（提交与统计统一） */
+export const DEFAULT_DAILY_HOURS = 1;
+
 /**
  * 日报工时归一：接受数字或数字字符串，限定 0~24 小时（一天不可能超过 24h）
- * - 0 是合法值：日报必须上报工时，确实没有投入就明确写 0
- * - null/undefined/空串/非法值返回 null（由调用方决定兜底 0）
+ * - 0 是合法值：确实没有投入可明确写 0
+ * - null/undefined/空串/非法值返回 null（由调用方用 effectiveDailyHours 兜底为默认 1 小时）
  */
 export function normalizeHours(value: unknown): number | null {
   if (value === null || value === undefined) return null;
@@ -38,6 +41,12 @@ export function normalizeHours(value: unknown): number | null {
   const n = typeof value === 'string' ? Number(value.trim()) : Number(value);
   if (!Number.isFinite(n) || n < 0) return null;
   return Math.round(Math.min(n, 24) * 10) / 10;
+}
+
+/** 统计/落库用的有效工时：未填 → 默认 1 小时；已填（含 0）→ 按填写值 */
+export function effectiveDailyHours(value: unknown): number {
+  const n = normalizeHours(value);
+  return n === null ? DEFAULT_DAILY_HOURS : n;
 }
 
 export interface GenerateReportOptions {
@@ -495,7 +504,7 @@ export class ReportsService {
     const agg = new Map<string, { hours: number; days: number }>();
     for (const r of reports) {
       if (!r.ownerId) continue;
-      const h = typeof r.hours === 'number' && Number.isFinite(r.hours) ? Math.max(0, Math.min(r.hours, 24)) : 0;
+      const h = effectiveDailyHours(r.hours);
       const a = agg.get(r.ownerId) ?? { hours: 0, days: 0 };
       if (h > 0) {
         a.hours += h;
@@ -680,7 +689,7 @@ export class ReportsService {
     if (!allowed) throw new ForbiddenException('仅报告本人或系统管理员可编辑');
     // 工时修正：body 带了 hours 就以人工值为准（0 是合法值）；null/空串表示无值，按 0 记录
     const hoursTouched = data.hours !== undefined && data.hours !== '';
-    const hoursPatch = hoursTouched ? { hours: normalizeHours(data.hours) ?? 0 } : {};
+    const hoursPatch = hoursTouched ? { hours: effectiveDailyHours(data.hours) } : {};
     const rest: Record<string, unknown> = { ...data };
     delete rest.hours;
     const updated = await this.prisma.report.update({
@@ -919,7 +928,7 @@ export class ReportsService {
    * - 原文提到的昨天/前天 → 合并补录到对应日期日报；上周 → 合并补录到上周周报
    * - 无法判断项目或 AI 不可用 → 只保存日报，不更新项目进展（不阻塞提交）
    * - 泛化入口：周报手写提交不调用（跳过 AI，仅存 rawContent）
-   * @param hoursOverride 人工已修正的工时（undefined=不干预采用 AI 提取值；null=按 0 记录）
+   * @param hoursOverride 人工已修正的工时（undefined=不干预采用 AI 提取值；null/未识别=默认 1 小时）
    */
   async processReportText(userId: string, reportId: string, hoursOverride?: number | null) {
     const report = await this.prisma.report.findUnique({ where: { id: reportId } });
@@ -958,8 +967,13 @@ export class ReportsService {
       : aiResult?.projectId && projects.some((p) => p.id === aiResult.projectId)
         ? aiResult.projectId
         : null;
-    // 工时：人工值优先；否则用 AI 从正文提取并归一到 0~24；两者都没有则记 0（日报必须上报工时）
-    const hours = (hoursOverride === undefined ? normalizeHours(aiResult?.hours) : hoursOverride) ?? 0;
+    // 工时：人工值优先；否则用 AI 从正文提取并归一到 0~24；两者都没有则默认 1 小时
+    const hours =
+      hoursOverride === undefined
+        ? effectiveDailyHours(aiResult?.hours)
+        : hoursOverride === null
+          ? DEFAULT_DAILY_HOURS
+          : effectiveDailyHours(hoursOverride);
 
     const updated = await this.prisma.report.update({
       where: { id: report.id },
@@ -1118,8 +1132,8 @@ export class ReportsService {
             periodEnd: new Date(),
             rawContent: `${tag}${text}`,
             correctedContent: text,
-            // 补录的历史日报没有工时信息：按「未上报 = 0」口径落库，避免历史行留 null
-            hours: 0,
+            // 补录的历史日报没有工时信息：按未填默认 1 小时落库
+            hours: DEFAULT_DAILY_HOURS,
             aiGenerated: { backfilledFrom: reportId, when: h.when },
             status: ReportStatus.PUBLISHED,
           },
@@ -1247,9 +1261,8 @@ export class ReportsService {
     let weekDays = 0;
     let monthDays = 0;
     for (const r of rows) {
-      const h = Number(r.hours);
-      if (!Number.isFinite(h) || h <= 0) continue;
-      const v = Math.min(24, h);
+      const v = effectiveDailyHours(r.hours);
+      if (v <= 0) continue;
       const day = dayOf(r.periodStart);
       total += v;
       if (day >= weekStart && day <= nowBj) {
@@ -1268,7 +1281,7 @@ export class ReportsService {
       totalHours: r1(total),
       weekDays,
       monthDays,
-      totalDays: rows.filter((r) => Number(r.hours) > 0).length,
+      totalDays: rows.filter((r) => effectiveDailyHours(r.hours) > 0).length,
       firstWorkDay: rows.length ? fmtBeijingDate(rows[0].periodStart) : null,
       // 今日是否已发布日报（首页统计豆腐块：未写红标 + 直达写日报入口）
       todaySubmitted: rows.some((r) => r.periodStart && dayOf(r.periodStart).getTime() === nowBj.getTime()),

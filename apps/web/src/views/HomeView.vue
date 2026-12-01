@@ -139,7 +139,7 @@
         >
           {{ h }} 小时
         </button>
-        <span class="muted hours-tip">只对日报生效，不选则由 AI 识别</span>
+        <span class="muted hours-tip">只对日报生效；不选则默认 1 小时（AI 能识别到会覆盖）</span>
       </div>
       <el-input
         ref="intakeInputRef"
@@ -208,7 +208,7 @@
             保存工时
           </el-button>
           <span class="muted intake-hours-tip">
-            {{ intakeHoursSaved ? '已保存，已计入工时排行' : '没识别到就先按 0 记；改成实际工时后点保存' }}
+            {{ intakeHoursSaved ? '已保存，已计入工时排行' : '未识别到则默认 1 小时；可改后点保存' }}
           </span>
         </div>
         <div v-if="intakeResult.needProject" class="need-project">
@@ -986,8 +986,7 @@ async function saveIntakeHours() {
   const id = intakeResult.value?.created?.id;
   if (!id) return;
   if (intakeHours.value === null || intakeHours.value === undefined) {
-    ElMessage.warning('先填一个工时（小时）');
-    return;
+    intakeHours.value = 1;
   }
   savingIntakeHours.value = true;
   try {
@@ -1088,25 +1087,27 @@ async function submitIntake() {
     const res: any = await intakeApi.submit(text, intakeCategory.value || undefined);
     intakeResult.value = res;
     pickedProjectId.value = null;
-    // 日报：预填工时（后端漏填会按 0 记，这里回显出来让用户核对）
-    intakeHours.value = typeof res?.hours === 'number' ? res.hours : null;
+    // 日报：预填工时（未识别默认 1 小时）
+    intakeHours.value = typeof res?.hours === 'number' ? res.hours : 1;
     intakeHoursSaved.value = false;
     // 录入前选了工时档位：直接补写到这条日报上（不再让用户录完再改一次）
     let autoHoursApplied = false;
-    if (res?.category === 'DAILY' && res?.created?.id && intakeHoursPick.value) {
+    const hoursToApply =
+      res?.category === 'DAILY' && res?.created?.id
+        ? intakeHoursPick.value ?? (typeof res?.hours === 'number' ? null : 1)
+        : null;
+    if (res?.category === 'DAILY' && res?.created?.id && hoursToApply != null) {
       try {
-        await reportsApi.update(res.created.id, { hours: intakeHoursPick.value });
-        intakeHours.value = intakeHoursPick.value;
+        await reportsApi.update(res.created.id, { hours: hoursToApply });
+        intakeHours.value = hoursToApply;
         intakeHoursSaved.value = true;
         autoHoursApplied = true;
       } catch {
         // 补写工时失败不影响日报本身，下面会提示用户手动改
       }
     }
-    if (res?.category === 'DAILY' && !res?.hours && !autoHoursApplied) {
-      ElMessage.warning('日报已提交，但没识别到工时，先按 0 小时记录：请在下方改成实际工时后点保存');
-    } else if (autoHoursApplied) {
-      ElMessage.success(`${res?.summary || '日报已录入'}，工时 ${intakeHoursPick.value} 小时`);
+    if (autoHoursApplied) {
+      ElMessage.success(`${res?.summary || '日报已录入'}，工时 ${hoursToApply} 小时`);
     } else {
       ElMessage.success(res?.summary || '已录入');
     }

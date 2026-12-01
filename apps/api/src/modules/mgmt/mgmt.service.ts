@@ -70,7 +70,8 @@ export class MgmtService {
         status: ReportStatus.PUBLISHED,
         ownerId: { not: null },
         periodStart: { gte, lt },
-        hours: { gt: 0 },
+        // 含 hours=null：统计侧按默认 1 小时计入；显式 0 在 clamp 后跳过
+        OR: [{ hours: { gt: 0 } }, { hours: null }],
       },
       select: {
         ownerId: true,
@@ -89,8 +90,10 @@ export class MgmtService {
     });
   }
 
+  /** 未填工时按 1 小时计；显式 0 仍为 0 */
   private clampHours(raw: unknown): number {
-    const hours = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(raw, 24)) : 0;
+    if (raw === null || raw === undefined) return 1;
+    const hours = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(raw, 24)) : 1;
     return Math.round(hours * 10) / 10;
   }
 
