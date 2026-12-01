@@ -1,12 +1,13 @@
 <template>
-  <div class="page-card prv-card" v-loading="loading">
-    <div class="prv-head">
+  <div :class="embedded ? 'prv-card prv-embedded' : 'page-card prv-card'" v-loading="loading">
+    <div v-if="!embedded" class="prv-head">
       <div>
         <span class="page-title">待我审核</span>
         <span v-if="total" class="muted prv-total">共 {{ total }} 条待处理</span>
       </div>
       <el-button text type="primary" size="small" :loading="loading" @click="load">刷新</el-button>
     </div>
+    <div v-else class="prv-embedded-tip muted">共 {{ total }} 条待处理</div>
 
     <!-- 项目审批：别人申请立项后等待审批（ADMIN 全量 / 被指定的审批人与加签人） -->
     <div class="prv-sec">
@@ -78,6 +79,11 @@ import { agentApi } from '../api';
 import { usePendingReview } from '../utils/usePendingReview';
 import { fmt } from '../utils/format';
 
+defineProps<{
+  /** 嵌在「我的待办」内时去掉外层卡片与标题，避免双重卡片 */
+  embedded?: boolean;
+}>();
+
 /** 点行跳转：project → 项目详情；pbc-plan / pbc-review → 工作管理 PBC 区（父级决定站内切换还是路由跳转） */
 const emit = defineEmits<{ (e: 'jump', payload: { kind: 'project' | 'pbc-plan' | 'pbc-review'; id?: string }): void }>();
 
@@ -101,6 +107,13 @@ async function decideBooking(b: any, approve: boolean) {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.prv-embedded {
+  padding: 0;
+}
+.prv-embedded-tip {
+  font-size: 13px;
+  margin-bottom: -4px;
 }
 .prv-head {
   display: flex;

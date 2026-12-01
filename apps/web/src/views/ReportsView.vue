@@ -7,8 +7,14 @@
       </el-button>
     </div>
 
-    <!-- 大 tab：日报 / 周报 / PBC / 任务 / 日报看板 / 工时统计 / 我的工作时间 / 灵感；「我的日程」已迁至管理员菜单「老板分身」 -->
+    <!-- 大 tab：我的待办（首）/ 日报 / 周报 / PBC / 任务 / …；「我的日程」已迁至管理员菜单「老板分身」 -->
     <el-tabs v-model="tab" class="rm-tabs" @tab-change="onTabChange">
+      <el-tab-pane name="todo">
+        <template #label>
+          我的待办
+          <el-badge v-if="todoBadge > 0" :value="todoBadge" :max="99" class="todo-badge" />
+        </template>
+      </el-tab-pane>
       <el-tab-pane label="日报" name="daily" />
       <el-tab-pane label="周报" name="weekly" />
       <el-tab-pane label="PBC 月计划" name="pbc" />
@@ -17,19 +23,22 @@
       <el-tab-pane label="工时统计" name="hours" />
       <el-tab-pane label="我的实践/培训时间" name="schedule" />
       <el-tab-pane label="灵感" name="ideas" lazy />
-      <!-- 待我审核：项目审批 + PBC 计划审批 + PBC 考核评分聚合（仅管理员/部门负责人，成员不展示） -->
-      <el-tab-pane v-if="auth.isAdmin || auth.isDeptLeader" label="待我审核" name="review" />
     </el-tabs>
 
+    <!-- 我的待办：待我完成 / 待我审核 / 已逾期 / 近 7 天完成（整宽，放在最前） -->
+    <WorkbenchTodoPanel
+      v-if="tab === 'todo'"
+      :initial-sub="todoInitialSub"
+      @jump="onReviewJump"
+      @counts="onTodoCounts"
+    />
+
     <!-- 日报看板 / 工时统计：整宽面板，不需要右侧栏 -->
-    <ReportsStatsPanel v-if="tab === 'board'" mode="board" />
+    <ReportsStatsPanel v-else-if="tab === 'board'" mode="board" />
     <ReportsStatsPanel v-else-if="tab === 'hours'" mode="hours" />
 
     <!-- 我的工作时间：整宽 TAB（原右栏卡片迁入，首页也复用同一组件） -->
     <WorkSchedulePanel v-else-if="tab === 'schedule'" :show-manage-link="false" />
-
-    <!-- 待我审核：项目审批 / PBC 计划审批 / PBC 考核评分聚合清单，点行直达对应审核入口 -->
-    <PendingReviewPanel v-else-if="tab === 'review'" @jump="onReviewJump" />
 
     <!-- 灵感：内嵌灵感页（记灵感 + 分组列表 + 转任务/转项目），原 /ideas 独立页由路由跳转过来 -->
     <IdeasView v-else-if="tab === 'ideas'" embedded />
@@ -724,7 +733,7 @@ import PbcReviewPanel from '../components/PbcReviewPanel.vue';
 import PbcResultCard from '../components/PbcResultCard.vue';
 import ReportsStatsPanel from '../components/ReportsStatsPanel.vue';
 import WorkSchedulePanel from '../components/WorkSchedulePanel.vue';
-import PendingReviewPanel from '../components/PendingReviewPanel.vue';
+import WorkbenchTodoPanel from '../components/WorkbenchTodoPanel.vue';
 import IdeasView from './IdeasView.vue';
 import TasksView from './TasksView.vue';
 import ReportDoc from '../components/ReportDoc.vue';
@@ -735,28 +744,43 @@ const myProjects = ref<any[]>([]);
 const route = useRoute();
 const router = useRouter();
 
-// ---- 大 tab（日报 / 周报 / PBC / 任务 / 日报看板 / 工时统计）----
-// 前三个 tab 直接驱动下面的 type（写卡内部仍按 DAILY/WEEKLY/PBC 分支渲染）；board/hours 内嵌日报看板与工时统计面板；task 内嵌整个任务页
-type TabKey = 'daily' | 'weekly' | 'pbc' | 'task' | 'board' | 'hours' | 'schedule' | 'ideas' | 'review';
-const TAB_KEYS: TabKey[] = ['daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas', 'review'];
+// ---- 大 tab（我的待办 / 日报 / 周报 / PBC / 任务 / 日报看板 / 工时统计）----
+// 日报/周报/PBC tab 直接驱动下面的 type；board/hours 内嵌统计面板；task 内嵌整个任务页；todo 为我的待办聚合
+type TabKey = 'todo' | 'daily' | 'weekly' | 'pbc' | 'task' | 'board' | 'hours' | 'schedule' | 'ideas';
+const TAB_KEYS: TabKey[] = ['todo', 'daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas'];
 const TAB_TYPE: Record<string, 'DAILY' | 'WEEKLY' | 'PBC' | undefined> = {
   daily: 'DAILY',
   weekly: 'WEEKLY',
   pbc: 'PBC',
 };
 
-/** 旧链接兼容：tab=myschedule → 老板分身；tab=day → 日报看板；无参默认日报 */
+/** 旧链接兼容：tab=myschedule → 老板分身；tab=day → 日报看板；tab=review → 我的待办·待我审核；无参默认「我的待办」 */
 function normTab(v: any): TabKey {
   const s = String(v ?? '');
   if (s === 'myschedule') {
     router.replace({ name: 'boss' });
-    return 'daily';
+    return 'todo';
   }
   if (s === 'day') return 'board';
-  return (TAB_KEYS as string[]).includes(s) ? (s as TabKey) : 'daily';
+  // 旧「待我审核」独立 Tab 并入「我的待办」
+  if (s === 'review') return 'todo';
+  return (TAB_KEYS as string[]).includes(s) ? (s as TabKey) : 'todo';
 }
 
 const tab = ref<TabKey>(normTab(route.query.tab));
+
+/** 我的待办角标：待办任务数 + 待审核数（子面板 @counts 回传） */
+const todoBadge = ref(0);
+function onTodoCounts(payload: { total: number }) {
+  todoBadge.value = payload.total || 0;
+}
+
+/** 深链：?tab=review 或 ?tab=todo&sub=review → 打开待我审核子页 */
+const todoInitialSub = computed(() => {
+  if (String(route.query.tab) === 'review') return 'review';
+  const s = String(route.query.sub ?? '');
+  return s === 'review' || s === 'overdue' || s === 'done' ? s : 'todo';
+});
 
 /** 任务 tab 内嵌 TasksView 的初始子页：旧 /tasks?tab=xxx 由路由转成 ?ttab=xxx 带进来（myday 已上提为独立大 tab，路由层已转） */
 const embeddedTaskTab = computed(() => {
@@ -770,8 +794,14 @@ const type = ref<'DAILY' | 'WEEKLY' | 'PBC'>(TAB_TYPE[tab.value] ?? 'DAILY');
 function onTabChange(name: any) {
   tab.value = normTab(name);
   const q = { ...route.query };
-  if (tab.value === 'daily') delete q.tab;
-  else q.tab = tab.value;
+  if (tab.value === 'todo') {
+    delete q.tab;
+    // 切回待办主页时清掉子页标记（除非仍是 review 深链）
+    if (String(route.query.tab) !== 'review') delete q.sub;
+  } else {
+    q.tab = tab.value;
+    delete q.sub;
+  }
   router.replace({ query: q });
   const next = TAB_TYPE[tab.value];
   if (next && next !== type.value) {
@@ -1769,9 +1799,16 @@ function openDetail(r: any) {
 }
 
 onMounted(async () => {
+  // 旧独立 Tab「待我审核」深链 → 并入「我的待办 · 待我审核」
+  if (String(route.query.tab) === 'review') {
+    const q = { ...route.query, sub: 'review' };
+    delete (q as any).tab;
+    router.replace({ query: q });
+  }
   myProjects.value = await projectsApi.list();
   defaultPeriod();
-  loadList();
+  // 默认进「我的待办」时不必拉日报列表；切到日报/周报再拉
+  if (TAB_TYPE[tab.value]) loadList();
   // 深链进来就是 PBC tab（type 已同步为 PBC）：补一次 PBC 加载，否则页面是空表
   if (type.value === 'PBC') {
     // ?view=review 直接进「待我审核」，必须停在「我的」视角（团队视角没有这个子视图）
@@ -2138,6 +2175,14 @@ watch(
 }
 .rm-tabs :deep(.el-tabs__content) {
   display: none;
+}
+.todo-badge {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.todo-badge :deep(.el-badge__content) {
+  position: static;
+  transform: none;
 }
 
 /* 文档式时间轴的 .rp-* 样式已上提到全局 styles.css：
