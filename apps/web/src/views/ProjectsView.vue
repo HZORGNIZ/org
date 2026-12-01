@@ -15,43 +15,19 @@
         <el-radio-button value="archived">已存档（{{ archivedCount }}）</el-radio-button>
         <el-radio-button v-if="auth.isAdmin" value="trash">回收站</el-radio-button>
       </el-radio-group>
-      <!-- 全局模糊搜索：项目名 / 描述 / 部门名 / 成员姓名（前端内存过滤） -->
-      <el-input v-model="searchKw" class="proj-search" size="small" clearable :prefix-icon="Search" placeholder="搜索项目名 / 描述 / 成员姓名…" />
     </div>
 
-    <!-- 顶部快捷导航：部门 chips + 项目迷你卡（点击定位到下方完整卡片并高亮），原卡片样式不动 -->
+    <!-- 部门切换（仅保留状态 Tab + 部门 chips） -->
     <div v-if="showSide && sideItems.length > 1" class="qnav">
       <div class="qn-row">
         <span
           v-for="it in sideItems"
           :key="it.key"
           class="qn-chip"
-          :class="{ on: !searching && sideFilter === it.key }"
+          :class="{ on: sideFilter === it.key }"
           @click="pickSide(it.key)"
         >{{ it.name }}<b>{{ it.count }}</b></span>
       </div>
-      <div v-if="quickProjects.length" class="qn-row qn-projs">
-        <span
-          v-for="p in quickProjects"
-          :key="p.id"
-          class="qn-proj"
-          :title="`定位到「${p.name}」`"
-          @click="locateProject(p)"
-        >
-          <i class="qn-dot" :style="{ background: p.color || '#428bff' }"></i>
-          <span class="ellipsis">{{ p.name }}</span>
-        </span>
-      </div>
-    </div>
-
-    <!-- 顶部轻量统计：进行中视图展示（只统计当前成员可见的项目） -->
-    <div v-if="viewMode === 'active' && projects.length" class="proj-stats">
-      <span class="ps-item"><b>{{ projects.length }}</b> 个项目</span>
-      <span class="ps-divider"></span>
-      <span v-for="(cnt, name) in deptStats" :key="name" class="ps-item">{{ name }} <b>{{ cnt }}</b></span>
-      <span class="ps-divider"></span>
-      <span class="ps-item"><b>{{ totalTasks }}</b> 个任务</span>
-      <span class="ps-item"><b>{{ totalMembers }}</b> 名成员</span>
     </div>
 
     <div v-loading="loading" class="grid">
@@ -62,7 +38,7 @@
         <span class="dept-group-name">{{ g.title }}</span>
         <span class="muted">{{ g.projects.length }} 个项目</span>
       </div>
-      <div v-for="p in g.projects" :id="`qcard-${p.id}`" :key="p.id" class="project-card" :class="{ flash: flashId === p.id }" @click="goDetail(p)">
+      <div v-for="p in g.projects" :key="p.id" class="project-card" @click="goDetail(p)">
         <div class="proj-head">
           <div class="proj-color" :style="{ background: p.color || '#428bff' }"></div>
           <span class="proj-name ellipsis">{{ p.name }}</span>
@@ -80,8 +56,6 @@
           <span>{{ p.owner?.name }}</span>
           <span v-if="viewMode === 'active' && p.lastActivityAt">· 更新于 {{ relDate(p.lastActivityAt) }}</span>
         </div>
-        <!-- 搜索命中原因小标签（项目名/描述/部门/成员 张三） -->
-        <div v-if="searching && searchHits.get(p.id)" class="proj-hit">{{ searchHits.get(p.id) }}</div>
         <!-- 最新一条项目纪要（点击跳详情页纪要区）；无纪要时灰显提示 -->
         <div v-if="viewMode === 'active' && p.latestNote" class="proj-note" :title="`最新纪要：${p.latestNote.title}（${noteLabel(p.latestNote.kind)}，${p.latestNote.authorName || ''} 发布）`">
           <el-tag size="small" :type="noteTag(p.latestNote.kind)" effect="light">{{ noteLabel(p.latestNote.kind) }}</el-tag>
@@ -138,7 +112,7 @@
       </div>
       </template>
       <div v-if="!projects.length && !loading" class="muted empty">{{ viewMode === 'archived' ? '没有已存档的项目' : viewMode === 'trash' ? '回收站为空' : '还没有项目，点击右上角创建' }}</div>
-      <div v-else-if="loading === false && projects.length && !listTotal" class="muted empty">{{ searching ? '无匹配项目，换个关键词试试' : '该部门下暂无项目' }}</div>
+      <div v-else-if="loading === false && projects.length && !listTotal" class="muted empty">该部门下暂无项目</div>
     </div>
 
     <!-- 新建项目 -->
@@ -239,7 +213,6 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Search } from '@element-plus/icons-vue';
 import { projectsApi, departmentsApi, documentsApi } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { isUpdateToday, updateDate } from '../utils/format';
@@ -251,12 +224,8 @@ const auth = useAuthStore();
 const projects = ref<any[]>([]);
 const loading = ref(false);
 const departments = ref<any[]>([]);
-// 部门 chips 选中（按主部门名过滤，'' = 全部；搜索生效时忽略）
+/** 部门 chips 选中（按主部门名过滤，'' = 全部） */
 const sideFilter = ref('');
-// 全局模糊搜索关键词：项目名 / 描述 / 部门名 / 成员姓名
-const searchKw = ref('');
-// 快捷定位：点顶部迷你卡后滚动到对应完整卡片并短暂高亮
-const flashId = ref('');
 // 视图：进行中 / 待我审批 / 我的申请 / 已存档 / 回收站（后三者均不显示在首页与进行中列表）
 const viewMode = ref<'active' | 'pending' | 'mine' | 'archived' | 'trash'>('active');
 const archivedCount = ref(0);
@@ -285,49 +254,14 @@ const createForm = reactive({
 const reqDocFiles = ref<File[]>([]);
 const reqDocInputRef = ref<HTMLInputElement | null>(null);
 
-/** 参与筛选的底表：搜索生效时只保留命中的项目（跨部门），否则全量 */
-const searching = computed(() => searchKw.value.trim().length > 0);
-
-/** 搜索命中原因表（projectId → 命中原因文案），卡片上标注便于确认为什么被搜出 */
-const searchHits = computed(() => {
-  const kw = searchKw.value.trim().toLowerCase();
-  const m = new Map<string, string>();
-  if (!kw) return m;
-  for (const p of projects.value) {
-    const hits: string[] = [];
-    if ((p.name || '').toLowerCase().includes(kw)) hits.push('项目名');
-    if ((p.description || '').toLowerCase().includes(kw)) hits.push('描述');
-    const deptNames: string[] = (p.departments || []).map((d: any) => d?.name || '');
-    if (deptNames.some((n) => n.toLowerCase().includes(kw))) hits.push('部门');
-    const names = (p.members || []).map((mm: any) => mm?.user?.name || '').filter(Boolean);
-    const hitMembers = names.filter((n: string) => n.toLowerCase().includes(kw));
-    if (hitMembers.length) hits.push(`成员 ${hitMembers.join('、')}`);
-    if (hits.length) m.set(p.id, hits.join(' · '));
-  }
-  return m;
-});
-
-/** 视图底表：以前按部门下拉（deptFilter by id）筛，现由左侧导航/搜索接管，直接取全量 */
+/** 视图底表：全量，部门由 chips 过滤 */
 const shownProjects = computed(() => projects.value);
 
-/** 顶部快捷导航显示条件：进行中 / 已存档（pending/mine 少量平铺，trash 为管理视图不分组） */
+/** 部门 chips 显示条件：进行中 / 已存档 */
 const showSide = computed(() => viewMode.value === 'active' || viewMode.value === 'archived');
 
 // ---- 项目列表统一按部门归类（部门顺序沿用组织架构：sortOrder → createdAt） ----
-/** 展示分组：按「主部门」把项目归到唯一一组（多部门项目只出现在主部门组，避免同一张卡片重复）；
- *  主部门 = 该项目关联部门里组织架构顺序最靠前的那个；未关联任何部门的归「未归类」沉底。
- *  回收站是管理视图，保持平铺（接口不返回部门，分组没有意义）。 */
-/** 顶部轻量统计：按主部门分布 + 任务/成员总数（仅进行中视图） */
-const deptStats = computed(() => {
-  const m = new Map<string, number>();
-  for (const p of projects.value) {
-    const name = p.departments?.[0]?.name ?? '未归类';
-    m.set(name, (m.get(name) ?? 0) + 1);
-  }
-  return Object.fromEntries([...m.entries()].sort((a: any, b: any) => b[1] - a[1]));
-});
-const totalTasks = computed(() => projects.value.reduce((s: number, p: any) => s + (p._count?.tasks ?? 0), 0));
-const totalMembers = computed(() => new Set(projects.value.flatMap((p: any) => (p.members || []).map((m: any) => m.userId))).size);
+/** 展示分组：按「主部门」归组；未关联归「未归类」；回收站平铺 */
 
 /** 纪要类型 → 展示文案/颜色（与项目详情页一致） */
 function noteLabel(k: string) {
@@ -351,7 +285,7 @@ function relDate(s?: string): string {
 }
 
 const displayGroups = computed(() => {
-  const base = searching.value ? shownProjects.value.filter((p) => searchHits.value.has(p.id)) : shownProjects.value;
+  const base = shownProjects.value;
   if (viewMode.value === 'trash') return [{ title: '', projects: base }];
   const order: string[] = departments.value.map((d) => d.name).filter(Boolean);
   const rank = new Map(order.map((n, i) => [n, i]));
@@ -376,8 +310,7 @@ const displayGroups = computed(() => {
   }
   const groups = order.filter((n) => buckets.get(n)?.length).map((n) => ({ title: n, projects: buckets.get(n)! }));
   if (unclassified.length) groups.push({ title: '未归类', projects: unclassified });
-  // 左侧导航单选部门：只保留选中组（搜索生效时忽略，跨部门展示命中项）
-  if (!searching.value && sideFilter.value) return groups.filter((g) => g.title === sideFilter.value);
+  if (sideFilter.value) return groups.filter((g) => g.title === sideFilter.value);
   return groups;
 });
 
@@ -419,27 +352,12 @@ const sideItems = computed(() => {
 /** 当前可见项目总数（搜索/部门过滤后的空态判断） */
 const listTotal = computed(() => displayGroups.value.reduce((s, g) => s + g.projects.length, 0));
 
-/** 点击部门 chip：选中或取消；有搜索词时点击先清空搜索 */
+/** 点击部门 chip：选中或取消 */
 function pickSide(key: string) {
-  if (searching.value) searchKw.value = '';
   sideFilter.value = sideFilter.value === key ? '' : key;
 }
 
-/** 顶部快捷迷你卡：当前范围（搜索/部门过滤后）的项目列表 */
-const quickProjects = computed(() => displayGroups.value.flatMap((g) => g.projects));
-
-/** 点迷你卡滚动定位到完整卡片并高亮 1.6s（不改列表样式，只做快速检索） */
-function locateProject(p: any) {
-  const el = document.getElementById(`qcard-${p.id}`);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  flashId.value = p.id;
-  window.setTimeout(() => {
-    if (flashId.value === p.id) flashId.value = '';
-  }, 1600);
-}
-
-/** 切视图：重置部门选中（搜索词保留），再拉数据 */
+/** 切视图：重置部门选中，再拉数据 */
 function onViewChange() {
   sideFilter.value = '';
   load();
@@ -737,12 +655,9 @@ onMounted(async () => {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 12px;
 }
-/* 顶部快捷导航：部门 chips + 项目迷你卡（点击定位到下方完整卡片，原卡片样式不动） */
+/* 部门 chips */
 .qnav {
   margin-bottom: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 .qn-row {
   display: flex;
@@ -773,68 +688,6 @@ onMounted(async () => {
   font-weight: 500;
   opacity: 0.75;
 }
-.qn-projs {
-  padding-top: 2px;
-}
-.qn-proj {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 180px;
-  padding: 3px 10px;
-  border-radius: 14px;
-  font-size: 12px;
-  color: var(--el-text-color-regular);
-  background: #fff;
-  border: 1px solid var(--el-border-color-lighter);
-  cursor: pointer;
-  transition: border-color 0.15s;
-}
-.qn-proj:hover {
-  border-color: var(--el-color-primary);
-  color: var(--el-color-primary);
-}
-.qn-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-.qn-proj .ellipsis {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 搜索框：占 view-tabs 剩余空间 */
-.proj-search {
-  width: 240px;
-  margin-left: auto;
-}
-/* 搜索命中原因小标签 */
-.proj-hit {
-  display: inline-block;
-  margin-top: 8px;
-  font-size: 12px;
-  padding: 1px 8px;
-  border-radius: 6px;
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-}
-/* 快捷定位高亮：点顶部迷你卡后目标完整卡片闪两下 */
-.project-card.flash {
-  animation: qcard-flash 0.8s ease-in-out 2;
-}
-@keyframes qcard-flash {
-  0%, 100% { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05); }
-  50% { box-shadow: 0 0 0 3px var(--el-color-primary-light-5); }
-}
-@media (max-width: 900px) {
-  .proj-search {
-    width: 100%;
-    margin-left: 0;
-    order: 10;
-  }
-}
 .project-card {
   background: #fff;
   border-radius: 10px;
@@ -860,31 +713,6 @@ onMounted(async () => {
 .proj-name {
   font-size: var(--fs-lg);
   font-weight: 600;
-}
-/* 顶部轻量统计条：项目总数 + 按部门分布 + 任务/成员总数 */
-.proj-stats {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: var(--el-color-primary-light-9);
-  border-left: 3px solid var(--el-color-primary);
-  font-size: 13px;
-}
-.ps-item {
-  color: var(--el-text-color-regular);
-}
-.ps-item b {
-  font-size: 15px;
-  color: var(--el-color-primary);
-}
-.ps-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--el-border-color);
 }
 /* 卡片最新纪要行 */
 .proj-note {
