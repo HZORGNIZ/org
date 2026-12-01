@@ -1315,3 +1315,18 @@ export const mgmtApi = {
   /** 人员到岗：某月全员已发布日报且工时>0 的按日聚合 */
   attendance: (month?: string) => api.get<any>('/mgmt/attendance', month ? { month } : undefined),
 };
+
+// ---------- AI 管理（管理员） ----------
+export const aiMgmtApi = {
+  jobs: () => api.get<any>('/ai-mgmt/jobs'),
+  updateJob: (id: string, data: any) => api.patch<any>(`/ai-mgmt/jobs/${id}`, data),
+  runJob: (id: string) => api.post<any>(`/ai-mgmt/jobs/${id}/run`, {}),
+  groups: () => api.get<any>('/ai-mgmt/groups'),
+  createGroup: (data: { groupName?: string; conversationId?: string; alias: string; note?: string }) =>
+    api.post<any>('/ai-mgmt/groups', data),
+  updateGroup: (id: string, data: { alias?: string; note?: string | null; displayName?: string }) =>
+    api.patch<any>(`/ai-mgmt/groups/${id}`, data),
+  upsertAlias: (data: { conversationId: string; alias: string; displayName?: string }) =>
+    api.put<any>('/ai-mgmt/groups/alias', data),
+  deleteGroup: (id: string) => api.del(`/ai-mgmt/groups/${id}`),
+};

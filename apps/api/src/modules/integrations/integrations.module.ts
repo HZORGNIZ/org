@@ -66,7 +66,21 @@ import { IntegrationsController } from './integrations.controller';
     PrismaService,
     ConfigService,
   ],
-  exports: [DingTalkService, DingtalkFetchService, DingtalkDmService, DailyDigestService, WorkRankService, DailyGroupSummaryService],
+  exports: [
+    DingTalkService,
+    DingtalkFetchService,
+    DingtalkDmService,
+    DailyDigestService,
+    DailyDigestQueue,
+    AiLogSenderService,
+    AiLogSenderQueue,
+    WorkRankService,
+    DailyGroupSummaryService,
+    TaskReminderService,
+    TaskReminderQueue,
+    ReportReminderService,
+    ReportReminderQueue,
+  ],
 })
 export class IntegrationsModule implements OnApplicationBootstrap {
   private readonly logger = new Logger(IntegrationsModule.name);

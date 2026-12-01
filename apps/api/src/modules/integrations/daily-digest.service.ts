@@ -68,8 +68,17 @@ export class DailyDigestService {
   async run(opts: { dryRun?: boolean; onlyDm?: boolean } = {}) {
     const dryRun = !!opts.dryRun;
     const onlyDm = !!opts.onlyDm;
-    if (!this.enabled && !dryRun) {
-      return { skipped: true, reason: 'DINGTALK_DIGEST_ENABLED=false（可传 dryRun=true 预览文本）' };
+    // AI 管理可写 Setting digest.enabled；未设置时回退环境变量
+    let enabled = this.enabled;
+    try {
+      const row = await this.prisma.setting.findUnique({ where: { key: 'digest.enabled' } });
+      const v = (row?.value as any)?.enabled;
+      if (typeof v === 'boolean') enabled = v;
+    } catch {
+      /* ignore */
+    }
+    if (!enabled && !dryRun) {
+      return { skipped: true, reason: '每日进展汇总已关闭（可传 dryRun=true 预览文本）' };
     }
     const now = new Date();
     const since = new Date(now.getTime() - 48 * 3600_000);

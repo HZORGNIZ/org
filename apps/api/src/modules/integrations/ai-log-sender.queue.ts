@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -7,6 +7,20 @@ import { PrismaService } from '../../common/prisma.service';
 
 /** Setting 表中存「每天自动发送」开关的 key（value: { enabled: boolean }） */
 export const AI_LOG_ENABLED_KEY = 'aiLog.enabled';
+/** Setting 表中存发送时间（value: { time: 'HH:mm' }，北京时间） */
+export const AI_LOG_SCHEDULE_KEY = 'aiLog.schedule';
+
+function timeToCron(time: string): string {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec((time ?? '').trim());
+  if (!m) throw new BadRequestException('时间格式须为 HH:mm（北京时间）');
+  return `${Number(m[2])} ${Number(m[1])} * * *`;
+}
+
+function cronToTime(cron: string): string | null {
+  const m = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec((cron ?? '').trim());
+  if (!m) return null;
+  return `${String(Number(m[2])).padStart(2, '0')}:${String(Number(m[1])).padStart(2, '0')}`;
+}
 
 /**
  * 每日 AI 提示词日志发送队列（ai-log-send）
@@ -62,16 +76,31 @@ export class AiLogSenderQueue {
       );
       return;
     }
-    await this.scheduleDaily(envCron);
+    const storedTime = await this.loadStoredTime();
+    await this.scheduleDaily(storedTime ? timeToCron(storedTime) : envCron);
+  }
+
+  private async loadStoredTime(): Promise<string | null> {
+    try {
+      const row = await this.prisma.setting.findUnique({ where: { key: AI_LOG_SCHEDULE_KEY } });
+      const time = (row?.value as any)?.time;
+      if (typeof time === 'string' && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(time.trim())) return time.trim();
+    } catch (e) {
+      this.logger.error(`读取 AI 日志发送时间失败: ${(e as Error).message}`);
+    }
+    return null;
   }
 
   /** 当前设置（管理后台用）：开关、来源、cron 与下次触发时间（北京时间） */
   async getSettings() {
     const stored = await this.loadStoredEnabled();
+    const storedTime = await this.loadStoredTime();
+    const cron = storedTime ? timeToCron(storedTime) : this.envCron();
     return {
       enabled: stored ?? this.envEnabled(),
-      source: stored === null ? 'env' : 'db', // db=管理后台设置；env=环境变量默认
-      cron: this.envCron(),
+      source: stored === null && !storedTime ? 'env' : 'db',
+      time: storedTime ?? cronToTime(this.envCron()) ?? '08:00',
+      cron,
       next: await this.nextRunAt(),
     };
   }
@@ -83,8 +112,24 @@ export class AiLogSenderQueue {
       create: { key: AI_LOG_ENABLED_KEY, value: { enabled } },
       update: { value: { enabled } },
     });
-    if (enabled) await this.scheduleDaily(this.envCron());
-    else await this.removeDailySchedule();
+    if (enabled) {
+      const s = await this.getSettings();
+      await this.scheduleDaily(s.cron);
+    } else await this.removeDailySchedule();
+    return this.getSettings();
+  }
+
+  /** 保存发送时间（'HH:mm'）并立即重注册（若开关开启） */
+  async saveScheduleTime(time: string) {
+    const cron = timeToCron(time);
+    const normalized = `${String(Number(cron.split(' ')[1])).padStart(2, '0')}:${String(Number(cron.split(' ')[0])).padStart(2, '0')}`;
+    await this.prisma.setting.upsert({
+      where: { key: AI_LOG_SCHEDULE_KEY },
+      create: { key: AI_LOG_SCHEDULE_KEY, value: { time: normalized } },
+      update: { value: { time: normalized } },
+    });
+    const enabled = (await this.loadStoredEnabled()) ?? this.envEnabled();
+    if (enabled) await this.scheduleDaily(cron);
     return this.getSettings();
   }
 

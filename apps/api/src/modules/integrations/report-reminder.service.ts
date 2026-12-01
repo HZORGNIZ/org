@@ -145,8 +145,16 @@ export class ReportReminderService {
       enabled: this.enabled,
       dwsAvailable: this.dm.available,
     };
-    if (!this.enabled && !dryRun) {
-      return { ...base, skipped: true, reason: 'REPORT_REMINDER_ENABLED=false' };
+    let enabled = this.enabled;
+    try {
+      const row = await this.prisma.setting.findUnique({ where: { key: 'reportReminder.settings' } });
+      const v = (row?.value as any)?.enabled;
+      if (typeof v === 'boolean') enabled = v;
+    } catch {
+      /* ignore */
+    }
+    if (!enabled && !dryRun) {
+      return { ...base, skipped: true, reason: '日报未写提醒已关闭' };
     }
 
     const today = fmtBeijingDate(now);

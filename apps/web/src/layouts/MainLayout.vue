@@ -38,8 +38,11 @@
         <el-menu-item v-if="auth.isAdmin" index="/mgmt">
           <el-icon><Calendar /></el-icon><span>管理工作</span>
         </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/ai-mgmt">
+          <el-icon><Cpu /></el-icon><span>AI 管理</span>
+        </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/ai-calls">
-          <el-icon><Cpu /></el-icon><span>大模型调用</span>
+          <el-icon><DataLine /></el-icon><span>大模型调用</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/secrecy">
           <el-icon><Lock /></el-icon><span>保密管理</span>

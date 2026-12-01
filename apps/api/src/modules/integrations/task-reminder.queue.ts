@@ -49,6 +49,23 @@ export class TaskReminderQueue {
     }
   }
 
+  /** 移除定时（关闭总闸时） */
+  async removeSchedule() {
+    await this.queue.removeJobScheduler('task-reminder:check');
+    this.logger.log('任务逾期提醒定时已移除');
+  }
+
+  async nextRunAt(): Promise<string | null> {
+    try {
+      const items = (await this.queue.getJobSchedulers()) as any[];
+      const item = items?.find((s) => (s?.key ?? s?.id ?? s?.name) === 'task-reminder:check');
+      const next = typeof item?.next === 'number' ? item.next : null;
+      return next ? fmtBeijing(new Date(next)) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** 手动触发一次检查（delayMs 可选延迟） */
   async trigger(delayMs = 0) {
     return this.queue.add('check', {}, { delay: delayMs, removeOnComplete: 100, removeOnFail: 1000 });

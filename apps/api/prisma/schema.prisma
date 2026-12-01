@@ -1543,6 +1543,21 @@ model Setting {
   value Json
 }
 
+// AI 提醒群：统一登记钉钉群 + 别名，供定时任务/助手口语化选群（「推到公司大群」）
+// 与项目绑定群可并存：同一 conversationId 一条主记录；来源可来自项目/部门/纯登记
+model AiNotifyGroup {
+  id             String   @id @default(cuid())
+  conversationId String   @unique // 钉钉 openConversationId
+  alias          String   @unique // 公司内唯一别名，如「公司大群」
+  displayName    String // 钉钉群名（展示）
+  note           String? // 备注
+  source         String   @default("manual") // manual / project / department / work_rank
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([alias])
+}
+
 // ========== 大模型调用记录 ==========
 
 // 每次实际调用大模型（DeepSeek）落一条，管理后台「大模型调用」页按天查看

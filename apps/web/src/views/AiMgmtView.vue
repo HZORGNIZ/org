@@ -1,0 +1,434 @@
+<template>
+  <div class="page">
+    <div class="page-title">
+      AI 管理
+      <el-button text type="primary" :loading="loading" @click="reload">刷新</el-button>
+    </div>
+
+    <el-tabs v-model="tab">
+      <!-- ========== 定时任务 ========== -->
+      <el-tab-pane label="定时任务" name="jobs">
+        <div class="page-card">
+          <div class="muted tip">
+            统一管理 AI/提醒类定时推送。改开关或时间后立即重注册调度（北京时间）。多点检查类任务用「检查窗口」。
+          </div>
+          <div v-loading="loading">
+            <div v-for="job in jobs" :key="job.id" class="job-card" :class="{ readonly: !job.editable }">
+              <div class="job-head">
+                <div>
+                  <div class="job-name">{{ job.name }}</div>
+                  <div class="muted job-desc">{{ job.description }}</div>
+                </div>
+                <div class="job-actions">
+                  <el-switch
+                    v-if="job.editable"
+                    :model-value="job.enabled"
+                    :loading="savingId === job.id"
+                    @change="(v: any) => patchJob(job, { enabled: !!v })"
+                  />
+                  <el-tag v-else size="small" type="info" effect="plain">只读汇总</el-tag>
+                  <el-button
+                    v-if="job.canRun"
+                    size="small"
+                    type="primary"
+                    plain
+                    :loading="runningId === job.id"
+                    @click="runJob(job)"
+                  >
+                    立即执行
+                  </el-button>
+                </div>
+              </div>
+
+              <div v-if="job.editable" class="job-row">
+                <template v-if="job.freq === 'window'">
+                  <span class="muted">检查窗口</span>
+                  <el-time-select v-model="draft[job.id].windowFrom" start="00:00" step="01:00" end="23:00" size="small" class="t-sel" />
+                  <span>—</span>
+                  <el-time-select v-model="draft[job.id].windowTo" start="00:00" step="01:00" end="23:00" size="small" class="t-sel" />
+                  <span class="muted">每整点</span>
+                </template>
+                <template v-else>
+                  <el-tag size="small" effect="plain">{{ freqLabel(job.freq) }}</el-tag>
+                  <span v-if="job.freq === 'weekly'" class="muted">每周日</span>
+                  <el-time-select
+                    v-model="draft[job.id].time"
+                    start="00:00"
+                    step="00:05"
+                    end="23:55"
+                    size="small"
+                    class="t-sel"
+                  />
+                </template>
+                <el-button size="small" :loading="savingId === job.id" @click="saveSchedule(job)">保存时间</el-button>
+                <el-dropdown v-if="presetsFor(job).length" @command="(p: any) => applyPreset(job, p)">
+                  <el-button size="small">快捷设置</el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-for="p in presetsFor(job)" :key="p.label" :command="p">{{ p.label }}</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <span v-if="job.next" class="muted">下次：{{ job.next }}</span>
+              </div>
+
+              <div v-if="job.id === 'work_rank'" class="job-row">
+                <span class="muted">发送群</span>
+                <el-select
+                  v-model="draft[job.id].groupIds"
+                  multiple
+                  filterable
+                  collapse-tags
+                  collapse-tags-tooltip
+                  size="small"
+                  placeholder="选择 AI 提醒群"
+                  class="group-sel"
+                >
+                  <el-option
+                    v-for="g in groupOptions"
+                    :key="g.conversationId"
+                    :label="g.alias ? `${g.alias}（${g.displayName}）` : g.displayName"
+                    :value="g.conversationId"
+                  />
+                </el-select>
+                <el-button size="small" :loading="savingId === job.id" @click="saveGroups(job)">保存群</el-button>
+              </div>
+
+              <div v-if="job.id === 'project_digest' && job.meta" class="muted job-meta">
+                已开启群发 {{ job.meta.enabledCount }} / 已绑群项目 {{ job.meta.boundCount }}（请到各项目「项目设置」修改）
+              </div>
+              <div class="muted job-meta">目标：{{ job.target }} · 配置来源 {{ job.source || '—' }}</div>
+            </div>
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- ========== AI 提醒群 ========== -->
+      <el-tab-pane label="AI 提醒群" name="groups">
+        <div class="page-card">
+          <div class="grp-toolbar">
+            <div class="muted tip">聚合项目绑定群、部门会议群、工时排名群；可新增纯提醒群并设别名，方便说「推到公司大群」。</div>
+            <el-button type="primary" size="small" @click="openCreateGroup">新增提醒群</el-button>
+          </div>
+          <el-table :data="groups" v-loading="loadingGroups" size="small" empty-text="暂无关联群">
+            <el-table-column label="别名" width="160">
+              <template #default="{ row }">
+                <el-input
+                  v-if="row.id"
+                  :model-value="row.alias || ''"
+                  size="small"
+                  placeholder="设别名"
+                  @change="(v: string) => saveAlias(row, v)"
+                />
+                <el-input
+                  v-else
+                  size="small"
+                  placeholder="补别名后入库"
+                  @change="(v: string) => upsertAlias(row, v)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="钉钉群名" min-width="160" prop="displayName" />
+            <el-table-column label="来源" width="100">
+              <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
+            </el-table-column>
+            <el-table-column label="关联" min-width="180">
+              <template #default="{ row }">
+                <span class="muted">{{ [...(row.projectNames || []), ...(row.departmentNames || [])].slice(0, 3).join('、') || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="被引用" width="160">
+              <template #default="{ row }">
+                <el-tag v-for="u in row.usedBy || []" :key="u" size="small" effect="plain" class="used-tag">{{ u }}</el-tag>
+                <span v-if="!(row.usedBy || []).length" class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90" fixed="right">
+              <template #default="{ row }">
+                <el-button v-if="row.id && row.source === 'manual'" size="small" text type="danger" @click="removeGroup(row)">
+                  删除
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
+
+    <el-dialog v-model="createVisible" title="新增 AI 提醒群" width="min(92vw, 440px)">
+      <el-form label-position="top" size="default">
+        <el-form-item label="钉钉群名（将自动解析）">
+          <el-input v-model="createForm.groupName" placeholder="与钉钉内群名一致" />
+        </el-form-item>
+        <el-form-item label="别名（必填，口语化）">
+          <el-input v-model="createForm.alias" placeholder="如：公司大群" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="createForm.note" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="createGroup">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { aiMgmtApi } from '../api';
+
+const tab = ref('jobs');
+const loading = ref(false);
+const loadingGroups = ref(false);
+const jobs = ref<any[]>([]);
+const presets = ref<any[]>([]);
+const groups = ref<any[]>([]);
+const draft = reactive<Record<string, any>>({});
+const savingId = ref('');
+const runningId = ref('');
+
+const createVisible = ref(false);
+const creating = ref(false);
+const createForm = reactive({ groupName: '', alias: '', note: '' });
+
+const groupOptions = computed(() => groups.value || []);
+
+function freqLabel(f: string) {
+  return f === 'weekly' ? '按周' : f === 'monthly' ? '按月' : f === 'window' ? '检查窗口' : '按日';
+}
+function sourceLabel(s: string) {
+  return ({ manual: '手工登记', project: '项目', department: '部门', work_rank: '工时排名' } as any)[s] || s || '—';
+}
+function presetsFor(job: any) {
+  if (job.freq === 'window') return (presets.value || []).filter((p) => p.freq === 'window');
+  if (job.freq === 'weekly') return (presets.value || []).filter((p) => p.freq === 'weekly' || p.freq === 'daily');
+  return (presets.value || []).filter((p) => p.freq === 'daily');
+}
+
+function syncDraft() {
+  for (const job of jobs.value) {
+    draft[job.id] = {
+      time: job.time || '20:00',
+      windowFrom: job.windowFrom || '08:00',
+      windowTo: job.windowTo || '21:00',
+      groupIds: [...(job.groupIds || [])],
+    };
+  }
+}
+
+async function loadJobs() {
+  loading.value = true;
+  try {
+    const r = await aiMgmtApi.jobs();
+    jobs.value = r?.jobs || [];
+    presets.value = r?.presets || [];
+    syncDraft();
+  } catch {
+    ElMessage.error('定时任务加载失败');
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadGroups() {
+  loadingGroups.value = true;
+  try {
+    const r = await aiMgmtApi.groups();
+    groups.value = r?.groups || [];
+  } catch {
+    ElMessage.error('提醒群加载失败');
+  } finally {
+    loadingGroups.value = false;
+  }
+}
+
+async function reload() {
+  await Promise.all([loadJobs(), loadGroups()]);
+}
+
+async function patchJob(job: any, patch: any) {
+  savingId.value = job.id;
+  try {
+    const r = await aiMgmtApi.updateJob(job.id, patch);
+    jobs.value = r?.jobs || jobs.value;
+    syncDraft();
+    ElMessage.success('已保存');
+  } finally {
+    savingId.value = '';
+  }
+}
+
+async function saveSchedule(job: any) {
+  const d = draft[job.id] || {};
+  if (job.freq === 'window') {
+    await patchJob(job, { windowFrom: d.windowFrom, windowTo: d.windowTo });
+  } else {
+    await patchJob(job, { time: d.time });
+  }
+}
+
+async function saveGroups(job: any) {
+  await patchJob(job, { groupIds: draft[job.id]?.groupIds || [] });
+}
+
+async function applyPreset(job: any, p: any) {
+  if (p.freq === 'window') {
+    draft[job.id].windowFrom = p.windowFrom;
+    draft[job.id].windowTo = p.windowTo;
+    await patchJob(job, { windowFrom: p.windowFrom, windowTo: p.windowTo });
+  } else {
+    draft[job.id].time = p.time;
+    await patchJob(job, { time: p.time });
+  }
+}
+
+async function runJob(job: any) {
+  try {
+    await ElMessageBox.confirm(`立即执行「${job.name}」？`, '立即执行', { type: 'warning' });
+  } catch {
+    return;
+  }
+  runningId.value = job.id;
+  try {
+    await aiMgmtApi.runJob(job.id);
+    ElMessage.success('已触发执行');
+  } finally {
+    runningId.value = '';
+  }
+}
+
+function openCreateGroup() {
+  createForm.groupName = '';
+  createForm.alias = '';
+  createForm.note = '';
+  createVisible.value = true;
+}
+
+async function createGroup() {
+  if (!createForm.alias.trim()) {
+    ElMessage.warning('请填写别名');
+    return;
+  }
+  if (!createForm.groupName.trim()) {
+    ElMessage.warning('请填写钉钉群名');
+    return;
+  }
+  creating.value = true;
+  try {
+    await aiMgmtApi.createGroup({
+      groupName: createForm.groupName.trim(),
+      alias: createForm.alias.trim(),
+      note: createForm.note.trim() || undefined,
+    });
+    ElMessage.success('已新增提醒群');
+    createVisible.value = false;
+    await loadGroups();
+  } finally {
+    creating.value = false;
+  }
+}
+
+async function saveAlias(row: any, alias: string) {
+  const v = String(alias || '').trim();
+  if (!v || !row.id) return;
+  await aiMgmtApi.updateGroup(row.id, { alias: v });
+  ElMessage.success('别名已更新');
+  await loadGroups();
+}
+
+async function upsertAlias(row: any, alias: string) {
+  const v = String(alias || '').trim();
+  if (!v) return;
+  await aiMgmtApi.upsertAlias({
+    conversationId: row.conversationId,
+    alias: v,
+    displayName: row.displayName,
+  });
+  ElMessage.success('别名已登记');
+  await loadGroups();
+}
+
+async function removeGroup(row: any) {
+  try {
+    await ElMessageBox.confirm(`删除提醒群登记「${row.alias}」？不会解除项目绑定。`, '删除', { type: 'warning' });
+  } catch {
+    return;
+  }
+  await aiMgmtApi.deleteGroup(row.id);
+  ElMessage.success('已删除');
+  await loadGroups();
+}
+
+onMounted(reload);
+</script>
+
+<style scoped>
+.tip {
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.job-card {
+  border: 1px solid #e8eef6;
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 10px;
+  background: #fff;
+}
+.job-card.readonly {
+  background: #fafbfd;
+}
+.job-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+.job-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+.job-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.job-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.job-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.job-meta {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.t-sel {
+  width: 110px;
+}
+.group-sel {
+  min-width: 240px;
+  max-width: 480px;
+  flex: 1;
+}
+.grp-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+.used-tag {
+  margin-right: 4px;
+}
+</style>

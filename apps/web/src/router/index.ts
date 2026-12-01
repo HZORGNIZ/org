@@ -72,6 +72,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'admin/meeting-stats', redirect: { name: 'meetings', query: { tab: 'stats' } } },
       // 管理工作（仅管理员）：人员到岗等运营看板
       { path: 'mgmt', name: 'mgmt', component: () => import('../views/MgmtView.vue'), meta: { admin: true } },
+      // AI 管理（仅管理员）：定时任务 + AI 提醒群
+      { path: 'ai-mgmt', name: 'ai-mgmt', component: () => import('../views/AiMgmtView.vue'), meta: { admin: true } },
       { path: 'ai-calls', name: 'ai-calls', component: () => import('../views/AiCallsView.vue'), meta: { admin: true } },
       { path: 'inventory', name: 'inventory', component: () => import('../views/InventoryView.vue') },
       { path: 'secrecy', name: 'secrecy', component: () => import('../views/SecrecyView.vue'), meta: { admin: true } },
