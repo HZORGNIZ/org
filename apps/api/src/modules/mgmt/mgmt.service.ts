@@ -1,6 +1,13 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ReportStatus, ReportType } from '@prisma/client';
 import { CN_OFFSET_MS, fmtBeijingDate, isoWeekOf } from '../../common/beijing-time';
+import {
+  WORK_SLOT_PRESETS,
+  WORK_WEEKDAY_LABELS,
+  slotRangeLabel,
+  slotsHours,
+  weekdayLabel,
+} from '../../common/work-slots';
 import { PrismaService } from '../../common/prisma.service';
 
 type AttendancePerson = { id: string; name: string; hours: number; departmentName: string | null };
@@ -610,6 +617,231 @@ export class MgmtService {
       monthHours: Math.round(monthHours * 10) / 10,
       entities,
       days,
+    };
+  }
+
+  /**
+   * 成员实践计划一览：读取全员 UserWorkSlot（每周循环的实践/培训时段），
+   * 按「每天谁来 / 人员 / 部门 / 项目」四种维度汇总（只读，不改成员自己的安排）。
+   */
+  async practicePlan() {
+    const bj = new Date(Date.now() + CN_OFFSET_MS);
+    const todayWeekday = (bj.getUTCDay() + 6) % 7;
+
+    const [users, slots, memberships] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { active: true },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          departmentId: true,
+          department: { select: { id: true, name: true } },
+        },
+      }),
+      this.prisma.userWorkSlot.findMany({
+        orderBy: [{ weekday: 'asc' }, { startMin: 'asc' }],
+        select: { userId: true, weekday: true, startMin: true, endMin: true },
+      }),
+      this.prisma.projectMember.findMany({
+        where: { project: { archived: false }, user: { active: true } },
+        select: {
+          userId: true,
+          project: { select: { id: true, name: true, status: true } },
+        },
+      }),
+    ]);
+
+    const slotsByUser = new Map<string, { weekday: number; startMin: number; endMin: number }[]>();
+    for (const s of slots) {
+      const list = slotsByUser.get(s.userId) ?? [];
+      list.push({ weekday: s.weekday, startMin: s.startMin, endMin: s.endMin });
+      slotsByUser.set(s.userId, list);
+    }
+
+    const projectsByUser = new Map<string, { id: string; name: string }[]>();
+    for (const m of memberships) {
+      if (!m.project) continue;
+      const list = projectsByUser.get(m.userId) ?? [];
+      if (!list.some((p) => p.id === m.project.id)) list.push({ id: m.project.id, name: m.project.name });
+      projectsByUser.set(m.userId, list);
+    }
+
+    type PersonDay = {
+      id: string;
+      name: string;
+      departmentId: string | null;
+      departmentName: string;
+      ranges: string[];
+      hours: number;
+      projects: { id: string; name: string }[];
+    };
+
+    const people = users.map((u) => {
+      const list = slotsByUser.get(u.id) ?? [];
+      const projects = (projectsByUser.get(u.id) ?? []).sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+      const weekdays = WORK_WEEKDAY_LABELS.map((label, weekday) => {
+        const daySlots = list.filter((s) => s.weekday === weekday);
+        return {
+          weekday,
+          label,
+          ranges: daySlots.map((s) => slotRangeLabel(s.startMin, s.endMin)),
+          hours: slotsHours(daySlots),
+        };
+      });
+      return {
+        id: u.id,
+        name: u.name,
+        departmentId: u.departmentId,
+        departmentName: u.department?.name || '未分配部门',
+        projects,
+        totalSlots: list.length,
+        totalHours: slotsHours(list),
+        weekdays,
+        hasPlan: list.length > 0,
+      };
+    });
+
+    const days = WORK_WEEKDAY_LABELS.map((label, weekday) => {
+      const dayPeople: PersonDay[] = [];
+      for (const p of people) {
+        const wd = p.weekdays[weekday];
+        if (!wd.ranges.length) continue;
+        dayPeople.push({
+          id: p.id,
+          name: p.name,
+          departmentId: p.departmentId,
+          departmentName: p.departmentName,
+          ranges: wd.ranges,
+          hours: wd.hours,
+          projects: p.projects,
+        });
+      }
+      dayPeople.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+      return {
+        weekday,
+        label,
+        isToday: weekday === todayWeekday,
+        count: dayPeople.length,
+        totalHours: Math.round(dayPeople.reduce((s, x) => s + x.hours, 0) * 10) / 10,
+        people: dayPeople,
+      };
+    });
+
+    const deptMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        people: typeof people;
+      }
+    >();
+    for (const p of people) {
+      const id = p.departmentId || UNASSIGNED_DEPT.id;
+      const name = p.departmentId ? p.departmentName : UNASSIGNED_DEPT.name;
+      const bucket = deptMap.get(id) ?? { id, name, people: [] };
+      bucket.people.push(p);
+      deptMap.set(id, bucket);
+    }
+    const departments = [...deptMap.values()]
+      .map((d) => {
+        const withPlan = d.people.filter((p) => p.hasPlan);
+        const daysView = WORK_WEEKDAY_LABELS.map((label, weekday) => {
+          const list = withPlan
+            .filter((p) => p.weekdays[weekday].ranges.length)
+            .map((p) => ({
+              id: p.id,
+              name: p.name,
+              ranges: p.weekdays[weekday].ranges,
+              hours: p.weekdays[weekday].hours,
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+          return { weekday, label, isToday: weekday === todayWeekday, count: list.length, people: list };
+        });
+        return {
+          id: d.id,
+          name: d.name,
+          peopleCount: d.people.length,
+          plannedCount: withPlan.length,
+          totalHours: Math.round(withPlan.reduce((s, p) => s + p.totalHours, 0) * 10) / 10,
+          days: daysView,
+        };
+      })
+      .sort((a, b) => {
+        if (a.id === UNASSIGNED_DEPT.id) return 1;
+        if (b.id === UNASSIGNED_DEPT.id) return -1;
+        return a.name.localeCompare(b.name, 'zh');
+      });
+
+    const projMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        people: typeof people;
+      }
+    >();
+    for (const p of people) {
+      if (!p.projects.length) {
+        const bucket = projMap.get(UNASSIGNED_PROJ.id) ?? { id: UNASSIGNED_PROJ.id, name: UNASSIGNED_PROJ.name, people: [] };
+        bucket.people.push(p);
+        projMap.set(UNASSIGNED_PROJ.id, bucket);
+        continue;
+      }
+      for (const proj of p.projects) {
+        const bucket = projMap.get(proj.id) ?? { id: proj.id, name: proj.name, people: [] };
+        if (!bucket.people.some((x) => x.id === p.id)) bucket.people.push(p);
+        projMap.set(proj.id, bucket);
+      }
+    }
+    const projects = [...projMap.values()]
+      .map((pr) => {
+        const withPlan = pr.people.filter((p) => p.hasPlan);
+        const daysView = WORK_WEEKDAY_LABELS.map((label, weekday) => {
+          const list = withPlan
+            .filter((p) => p.weekdays[weekday].ranges.length)
+            .map((p) => ({
+              id: p.id,
+              name: p.name,
+              departmentName: p.departmentName,
+              ranges: p.weekdays[weekday].ranges,
+              hours: p.weekdays[weekday].hours,
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+          return { weekday, label, isToday: weekday === todayWeekday, count: list.length, people: list };
+        });
+        return {
+          id: pr.id,
+          name: pr.name,
+          peopleCount: pr.people.length,
+          plannedCount: withPlan.length,
+          totalHours: Math.round(withPlan.reduce((s, p) => s + p.totalHours, 0) * 10) / 10,
+          days: daysView,
+        };
+      })
+      .sort((a, b) => {
+        if (a.id === UNASSIGNED_PROJ.id) return 1;
+        if (b.id === UNASSIGNED_PROJ.id) return -1;
+        return a.name.localeCompare(b.name, 'zh');
+      });
+
+    const plannedPeople = people.filter((p) => p.hasPlan);
+    return {
+      todayWeekday,
+      todayLabel: weekdayLabel(todayWeekday),
+      weekdayLabels: WORK_WEEKDAY_LABELS,
+      presets: WORK_SLOT_PRESETS,
+      summary: {
+        peopleTotal: people.length,
+        plannedPeople: plannedPeople.length,
+        unplannedPeople: people.length - plannedPeople.length,
+        totalSlots: plannedPeople.reduce((s, p) => s + p.totalSlots, 0),
+        totalHours: Math.round(plannedPeople.reduce((s, p) => s + p.totalHours, 0) * 10) / 10,
+      },
+      days,
+      people,
+      departments,
+      projects,
     };
   }
 }

@@ -1347,6 +1347,8 @@ export const mgmtApi = {
     if (week) q.week = week;
     return api.get<any>('/mgmt/attendance/by-project', Object.keys(q).length ? q : undefined);
   },
+  /** 成员实践计划一览：UserWorkSlot 每周循环，按天/人/部门/项目 */
+  practicePlan: () => api.get<any>('/mgmt/practice-plan'),
 };
 
 // ---------- AI 管理（管理员） ----------

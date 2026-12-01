@@ -6,9 +6,119 @@
       <el-tab-pane label="人员到岗" name="attendance" />
       <el-tab-pane label="部门到岗" name="department" />
       <el-tab-pane label="项目到岗" name="project" />
+      <el-tab-pane label="成员实践计划一览" name="practice" />
     </el-tabs>
 
-    <div class="page-card att-card">
+    <!-- 成员实践计划一览：读取全员「我的实践/培训时间」周循环模板 -->
+    <div v-if="tab === 'practice'" class="page-card att-card">
+      <div class="att-toolbar">
+        <div class="att-left">
+          <el-radio-group v-model="practiceDim" size="small">
+            <el-radio-button value="day">按天看谁来</el-radio-button>
+            <el-radio-button value="person">按人员</el-radio-button>
+            <el-radio-button value="department">按部门</el-radio-button>
+            <el-radio-button value="project">按项目</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="att-right">
+          <el-button :loading="loading" @click="load">刷新</el-button>
+        </div>
+      </div>
+      <div class="att-summary muted" v-if="practiceData">
+        今天 {{ practiceData.todayLabel }} · 已排计划
+        <b>{{ practiceData.summary.plannedPeople }}</b> / {{ practiceData.summary.peopleTotal }} 人 · 周合计
+        <b>{{ practiceData.summary.totalSlots }}</b> 段 /
+        <b>{{ practiceData.summary.totalHours }}</b> 小时
+        <span class="att-hint">口径：成员在「工作管理 → 我的实践/培训时间」维护的每周循环时段（只读）</span>
+      </div>
+      <div v-loading="loading">
+        <!-- 按天 -->
+        <div v-if="practiceDim === 'day'" class="pp-days">
+          <div
+            v-for="d in practiceData?.days || []"
+            :key="'ppd-' + d.weekday"
+            class="pp-day"
+            :class="{ today: d.isToday }"
+          >
+            <div class="pp-day-head">
+              <b>{{ d.label }}</b>
+              <el-tag v-if="d.isToday" size="small" type="success" effect="plain">今天</el-tag>
+              <span class="muted">{{ d.count }} 人 · {{ d.totalHours }}h</span>
+            </div>
+            <div v-if="!d.people.length" class="muted empty">无人排实践</div>
+            <div v-else class="pp-people">
+              <div v-for="p in d.people" :key="p.id" class="pp-person">
+                <b>{{ p.name }}</b>
+                <span>{{ p.ranges.join('、') }}</span>
+                <span class="muted">{{ p.departmentName }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 按人员 -->
+        <el-table
+          v-else-if="practiceDim === 'person'"
+          :data="practicePeopleRows"
+          size="small"
+          stripe
+          empty-text="暂无成员"
+        >
+          <el-table-column prop="name" label="成员" width="100" fixed />
+          <el-table-column prop="departmentName" label="部门" width="120" />
+          <el-table-column label="项目" min-width="140">
+            <template #default="{ row }">
+              <span class="muted">{{ row.projectNames || '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-for="(lab, i) in practiceData?.weekdayLabels || []"
+            :key="'ppc-' + i"
+            :label="lab"
+            min-width="110"
+          >
+            <template #default="{ row }">
+              <span :class="{ muted: !row.weekdays[i]?.ranges?.length }">
+                {{ row.weekdays[i]?.ranges?.join('、') || '—' }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="周合计" width="90">
+            <template #default="{ row }">{{ row.totalSlots }} 段 / {{ row.totalHours }}h</template>
+          </el-table-column>
+        </el-table>
+
+        <!-- 按部门 / 按项目 -->
+        <div v-else class="pp-groups">
+          <div v-for="g in practiceGroups" :key="g.id" class="pp-group">
+            <div class="pp-group-head">
+              <b>{{ g.name }}</b>
+              <span class="muted">在册 {{ g.peopleCount }} · 已排 {{ g.plannedCount }} · {{ g.totalHours }}h/周</span>
+            </div>
+            <div class="pp-group-days">
+              <div
+                v-for="d in g.days"
+                :key="g.id + '-' + d.weekday"
+                class="pp-mini-day"
+                :class="{ today: d.isToday, empty: !d.count }"
+              >
+                <div class="pp-mini-lab">{{ d.label }}<span v-if="d.isToday" class="pp-mini-today">今</span></div>
+                <div v-if="!d.count" class="muted">—</div>
+                <div v-else class="pp-mini-list">
+                  <div v-for="p in d.people" :key="p.id">
+                    {{ p.name }}
+                    <span class="muted">{{ p.ranges.join('、') }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-if="!practiceGroups.length" class="muted empty">暂无数据</div>
+        </div>
+      </div>
+    </div>
+
+    <div v-else class="page-card att-card">
       <div class="att-toolbar">
         <div class="att-left">
           <template v-if="tab === 'project' && view === 'week'">
@@ -535,17 +645,20 @@ type EntityPayload = {
   brief?: { text: string; stats: Record<string, number> };
 };
 
-type TabName = 'attendance' | 'department' | 'project';
+type TabName = 'attendance' | 'department' | 'project' | 'practice';
 type ViewName = 'calendar' | 'list' | 'timeline' | 'week';
+type PracticeDim = 'day' | 'person' | 'department' | 'project';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
 const tab = ref<TabName>('attendance');
 const view = ref<ViewName>('calendar');
+const practiceDim = ref<PracticeDim>('day');
 const month = ref(thisMonth());
 const weekAnchor = ref(todayStr());
 const personData = ref<PersonPayload | null>(null);
 const entityData = ref<EntityPayload | null>(null);
+const practiceData = ref<any>(null);
 const loading = ref(false);
 const selectedDate = ref('');
 const personDayVisible = ref(false);
@@ -614,6 +727,18 @@ function buildCalendarCells<T extends { date: string }>(days: T[]): (T | null)[]
 
 const personCalendarCells = computed(() => buildCalendarCells(personData.value?.days || []));
 const entityCalendarCells = computed(() => buildCalendarCells(entityData.value?.days || []));
+
+const practicePeopleRows = computed(() =>
+  (practiceData.value?.people || []).map((p: any) => ({
+    ...p,
+    projectNames: (p.projects || []).map((x: any) => x.name).join('、'),
+  })),
+);
+const practiceGroups = computed(() => {
+  if (practiceDim.value === 'department') return practiceData.value?.departments || [];
+  if (practiceDim.value === 'project') return practiceData.value?.projects || [];
+  return [];
+});
 
 function namesPreview(day: PersonDay) {
   if (!day.people.length) return '';
@@ -719,20 +844,30 @@ async function copyBrief() {
 async function load() {
   loading.value = true;
   try {
-    if (tab.value === 'attendance') {
+    if (tab.value === 'practice') {
+      practiceData.value = await mgmtApi.practicePlan();
+      personData.value = null;
+      entityData.value = null;
+    } else if (tab.value === 'attendance') {
       personData.value = await mgmtApi.attendance(month.value);
       entityData.value = null;
+      practiceData.value = null;
     } else if (tab.value === 'department') {
       entityData.value = await mgmtApi.attendanceByDepartment(month.value);
       personData.value = null;
+      practiceData.value = null;
     } else {
       entityData.value = await mgmtApi.attendanceByProject(month.value, weekAnchor.value);
       personData.value = null;
+      practiceData.value = null;
     }
   } catch {
-    ElMessage.error('到岗数据加载失败');
-    personData.value = null;
-    entityData.value = null;
+    ElMessage.error(tab.value === 'practice' ? '实践计划加载失败' : '到岗数据加载失败');
+    if (tab.value === 'practice') practiceData.value = null;
+    else {
+      personData.value = null;
+      entityData.value = null;
+    }
   } finally {
     loading.value = false;
   }
@@ -1008,5 +1143,95 @@ onMounted(load);
 }
 .zero-tag {
   margin-left: 6px;
+}
+.pp-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.pp-day {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fff;
+}
+.pp-day.today {
+  border-color: var(--el-color-success);
+  box-shadow: 0 0 0 1px var(--el-color-success-light-7);
+}
+.pp-day-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.pp-people {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pp-person {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #f5f7fa;
+}
+.pp-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pp-group {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.pp-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+.pp-group-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.pp-mini-day {
+  border-radius: 6px;
+  background: #f5f7fa;
+  padding: 6px;
+  min-height: 64px;
+  font-size: 12px;
+}
+.pp-mini-day.today {
+  background: #f0f9eb;
+}
+.pp-mini-day.empty {
+  color: #c0c4cc;
+}
+.pp-mini-lab {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.pp-mini-today {
+  margin-left: 4px;
+  color: var(--el-color-success);
+  font-weight: 500;
+}
+.pp-mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+@media (max-width: 900px) {
+  .pp-group-days {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

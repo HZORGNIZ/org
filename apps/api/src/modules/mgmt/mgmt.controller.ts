@@ -28,4 +28,10 @@ export class MgmtController {
   attendanceByProject(@Query('month') month?: string, @Query('week') week?: string) {
     return this.mgmt.attendanceByProject(month, week);
   }
+
+  /** 成员实践计划一览：每周循环时段，按天/人/部门/项目 */
+  @Get('practice-plan')
+  practicePlan() {
+    return this.mgmt.practicePlan();
+  }
 }
