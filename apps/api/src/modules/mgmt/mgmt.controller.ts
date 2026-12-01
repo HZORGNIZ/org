@@ -16,4 +16,16 @@ export class MgmtController {
   attendance(@Query('month') month?: string) {
     return this.mgmt.attendance(month);
   }
+
+  /** 部门到岗：GET /mgmt/attendance/by-department?month=YYYY-MM */
+  @Get('attendance/by-department')
+  attendanceByDepartment(@Query('month') month?: string) {
+    return this.mgmt.attendanceByDepartment(month);
+  }
+
+  /** 项目到岗：GET /mgmt/attendance/by-project?month=YYYY-MM */
+  @Get('attendance/by-project')
+  attendanceByProject(@Query('month') month?: string) {
+    return this.mgmt.attendanceByProject(month);
+  }
 }

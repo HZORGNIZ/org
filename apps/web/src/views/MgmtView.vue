@@ -2,158 +2,314 @@
   <div class="page">
     <div class="page-title">管理工作</div>
 
-    <el-tabs v-model="tab" class="mgmt-tabs">
-      <el-tab-pane label="人员到岗" name="attendance">
-        <div class="page-card att-card">
-          <div class="att-toolbar">
-            <div class="att-left">
-              <el-button-group>
-                <el-button :disabled="loading" @click="shiftMonth(-1)">上月</el-button>
-                <el-button :disabled="loading || isCurrentMonth" @click="shiftMonth(1)">下月</el-button>
-              </el-button-group>
-              <el-date-picker
-                v-model="month"
-                type="month"
-                value-format="YYYY-MM"
-                :clearable="false"
-                :disabled="loading"
-                placeholder="选择月份"
-                class="att-month"
-                @change="load"
-              />
-              <el-button :disabled="loading || isCurrentMonth" @click="goThisMonth">本月</el-button>
-            </div>
-            <div class="att-right">
-              <el-radio-group v-model="view" size="small">
-                <el-radio-button value="calendar">月历</el-radio-button>
-                <el-radio-button value="list">列表</el-radio-button>
-                <el-radio-button value="timeline">时间轴</el-radio-button>
-              </el-radio-group>
-            </div>
-          </div>
-
-          <div class="att-summary muted">
-            <template v-if="data">
-              {{ data.month }} · 有工时日报
-              <b>{{ activeDayCount }}</b> 天 · 人次
-              <b>{{ data.monthCount }}</b> · 合计工时
-              <b>{{ data.monthHours }}</b> 小时
-              <span class="att-hint">口径：已发布日报且工时 &gt; 0</span>
-            </template>
-            <template v-else>加载中…</template>
-          </div>
-
-          <div v-loading="loading">
-            <!-- 月历 -->
-            <div v-if="view === 'calendar'" class="cal">
-              <div v-for="w in WEEKDAYS" :key="'h-' + w" class="cal-head muted">{{ w }}</div>
-              <div
-                v-for="(cell, i) in calendarCells"
-                :key="'c-' + i"
-                class="cal-cell"
-                :class="{
-                  empty: !cell,
-                  today: cell?.date === data?.today,
-                  active: cell && cell.count > 0,
-                  selected: cell && selectedDate === cell.date,
-                }"
-                @click="cell && openDay(cell)"
-              >
-                <template v-if="cell">
-                  <div class="cal-day">{{ Number(cell.date.slice(-2)) }}</div>
-                  <div class="cal-count" :class="{ zero: !cell.count }">
-                    {{ cell.count ? `${cell.count} 人` : '—' }}
-                  </div>
-                  <el-tooltip
-                    v-if="cell.count"
-                    placement="top"
-                    :show-after="200"
-                    :content="peopleTip(cell)"
-                  >
-                    <div class="cal-names">{{ namesPreview(cell) }}</div>
-                  </el-tooltip>
-                  <div v-else class="cal-names muted">无到岗</div>
-                </template>
-              </div>
-            </div>
-
-            <!-- 列表 -->
-            <el-table v-else-if="view === 'list'" :data="activeDays" size="small" stripe empty-text="本月暂无到岗记录">
-              <el-table-column label="日期" width="120">
-                <template #default="{ row }">
-                  <span :class="{ 'is-today': row.date === data?.today }">{{ row.date }}</span>
-                  <el-tag v-if="row.date === data?.today" size="small" type="primary" effect="plain" class="today-tag">今天</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="人数" width="80" prop="count" />
-              <el-table-column label="合计工时" width="100">
-                <template #default="{ row }">{{ row.totalHours }} h</template>
-              </el-table-column>
-              <el-table-column label="名单" min-width="280">
-                <template #default="{ row }">
-                  <el-tooltip placement="top" :show-after="200" :content="peopleTip(row)">
-                    <div class="list-names">
-                      <el-tag
-                        v-for="p in row.people.slice(0, 8)"
-                        :key="p.id"
-                        size="small"
-                        effect="plain"
-                        class="name-tag"
-                        @click="$router.push('/members/' + p.id)"
-                      >
-                        {{ p.name }} {{ p.hours }}h
-                      </el-tag>
-                      <el-tag v-if="row.people.length > 8" size="small" type="info" effect="plain">
-                        +{{ row.people.length - 8 }}
-                      </el-tag>
-                    </div>
-                  </el-tooltip>
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" width="90" fixed="right">
-                <template #default="{ row }">
-                  <el-button size="small" text type="primary" @click="openDay(row)">明细</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-
-            <!-- 时间轴 -->
-            <div v-else class="tl">
-              <div v-if="!activeDays.length" class="muted empty">本月暂无到岗记录</div>
-              <div v-for="row in activeDays" :key="row.date" class="tl-item" @click="openDay(row)">
-                <div class="tl-rail">
-                  <span class="tl-dot" :class="{ today: row.date === data?.today }" />
-                  <span class="tl-line" />
-                </div>
-                <div class="tl-body">
-                  <div class="tl-head">
-                    <b :class="{ 'is-today': row.date === data?.today }">{{ row.date }}</b>
-                    <el-tag size="small" type="success" effect="plain">{{ row.count }} 人</el-tag>
-                    <el-tag size="small" type="info" effect="plain">{{ row.totalHours }} h</el-tag>
-                    <el-tag v-if="row.date === data?.today" size="small" type="primary" effect="plain">今天</el-tag>
-                  </div>
-                  <el-tooltip placement="top" :show-after="200" :content="peopleTip(row)">
-                    <div class="tl-people">
-                      <span v-for="p in row.people" :key="p.id" class="tl-chip" @click.stop="$router.push('/members/' + p.id)">
-                        {{ p.name }}<i>{{ p.hours }}h</i>
-                      </span>
-                    </div>
-                  </el-tooltip>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
+    <el-tabs v-model="tab" class="mgmt-tabs" @tab-change="onTabChange">
+      <el-tab-pane label="人员到岗" name="attendance" />
+      <el-tab-pane label="部门到岗" name="department" />
+      <el-tab-pane label="项目到岗" name="project" />
     </el-tabs>
 
-    <!-- 单日明细 -->
-    <el-drawer v-model="dayVisible" :title="selectedDate ? `${selectedDate} 到岗明细` : '到岗明细'" size="min(480px, 96vw)">
-      <template v-if="selectedDay">
-        <div class="day-meta muted">
-          {{ selectedDay.count }} 人 · 合计 {{ selectedDay.totalHours }} 小时
+    <div class="page-card att-card">
+      <div class="att-toolbar">
+        <div class="att-left">
+          <el-button-group>
+            <el-button :disabled="loading" @click="shiftMonth(-1)">上月</el-button>
+            <el-button :disabled="loading || isCurrentMonth" @click="shiftMonth(1)">下月</el-button>
+          </el-button-group>
+          <el-date-picker
+            v-model="month"
+            type="month"
+            value-format="YYYY-MM"
+            :clearable="false"
+            :disabled="loading"
+            placeholder="选择月份"
+            class="att-month"
+            @change="load"
+          />
+          <el-button :disabled="loading || isCurrentMonth" @click="goThisMonth">本月</el-button>
         </div>
-        <el-table :data="selectedDay.people" size="small" empty-text="无人到岗">
+        <div class="att-right">
+          <el-radio-group v-model="view" size="small">
+            <el-radio-button value="calendar">月历</el-radio-button>
+            <el-radio-button value="list">列表</el-radio-button>
+            <el-radio-button value="timeline">时间轴</el-radio-button>
+          </el-radio-group>
+        </div>
+      </div>
+
+      <div class="att-summary muted">
+        <template v-if="personData && tab === 'attendance'">
+          {{ personData.month }} · 有工时日报
+          <b>{{ activeDayCount }}</b> 天 · 人次
+          <b>{{ personData.monthCount }}</b> · 合计工时
+          <b>{{ personData.monthHours }}</b> 小时
+          <span class="att-hint">口径：已发布日报且工时 &gt; 0</span>
+        </template>
+        <template v-else-if="entityData && tab !== 'attendance'">
+          {{ entityData.month }} · 有到岗
+          <b>{{ entityData.monthEntityCount }}</b> 个{{ entityNoun }} · 有工时日报
+          <b>{{ activeDayCount }}</b> 天 · 人次
+          <b>{{ entityData.monthCount }}</b> · 合计工时
+          <b>{{ entityData.monthHours }}</b> 小时
+          <span class="att-hint">
+            {{
+              tab === 'department'
+                ? '口径：已发布日报且工时 > 0，按当前所属部门'
+                : '口径：已发布日报且工时 > 0；跨项目按加入时间切段（新项目日起记新项目）'
+            }}
+          </span>
+          <div v-if="entityData.entities.length" class="entity-chips">
+            <el-tag
+              v-for="e in entityData.entities"
+              :key="e.id"
+              size="small"
+              effect="plain"
+              type="info"
+            >
+              {{ e.name }}
+            </el-tag>
+          </div>
+        </template>
+        <template v-else>加载中…</template>
+      </div>
+
+      <div v-loading="loading">
+        <!-- 人员 · 月历 -->
+        <template v-if="tab === 'attendance'">
+          <div v-if="view === 'calendar'" class="cal">
+            <div v-for="w in WEEKDAYS" :key="'ph-' + w" class="cal-head muted">{{ w }}</div>
+            <div
+              v-for="(cell, i) in personCalendarCells"
+              :key="'pc-' + i"
+              class="cal-cell"
+              :class="{
+                empty: !cell,
+                today: cell?.date === personData?.today,
+                active: cell && cell.count > 0,
+                selected: cell && selectedDate === cell.date,
+              }"
+              @click="cell && openPersonDay(cell)"
+            >
+              <template v-if="cell">
+                <div class="cal-day">{{ Number(cell.date.slice(-2)) }}</div>
+                <div class="cal-count" :class="{ zero: !cell.count }">
+                  {{ cell.count ? `${cell.count} 人` : '—' }}
+                </div>
+                <el-tooltip v-if="cell.count" placement="top" :show-after="200" :content="peopleTip(cell)">
+                  <div class="cal-names">{{ namesPreview(cell) }}</div>
+                </el-tooltip>
+                <div v-else class="cal-names muted">无到岗</div>
+              </template>
+            </div>
+          </div>
+
+          <el-table
+            v-else-if="view === 'list'"
+            :data="personActiveDays"
+            size="small"
+            stripe
+            empty-text="本月暂无到岗记录"
+          >
+            <el-table-column label="日期" width="120">
+              <template #default="{ row }">
+                <span :class="{ 'is-today': row.date === personData?.today }">{{ row.date }}</span>
+                <el-tag
+                  v-if="row.date === personData?.today"
+                  size="small"
+                  type="primary"
+                  effect="plain"
+                  class="today-tag"
+                >
+                  今天
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="人数" width="80" prop="count" />
+            <el-table-column label="合计工时" width="100">
+              <template #default="{ row }">{{ row.totalHours }} h</template>
+            </el-table-column>
+            <el-table-column label="名单" min-width="280">
+              <template #default="{ row }">
+                <el-tooltip placement="top" :show-after="200" :content="peopleTip(row)">
+                  <div class="list-names">
+                    <el-tag
+                      v-for="p in row.people.slice(0, 8)"
+                      :key="p.id"
+                      size="small"
+                      effect="plain"
+                      class="name-tag"
+                      @click="$router.push('/members/' + p.id)"
+                    >
+                      {{ p.name }} {{ p.hours }}h
+                    </el-tag>
+                    <el-tag v-if="row.people.length > 8" size="small" type="info" effect="plain">
+                      +{{ row.people.length - 8 }}
+                    </el-tag>
+                  </div>
+                </el-tooltip>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" text type="primary" @click="openPersonDay(row)">明细</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div v-else class="tl">
+            <div v-if="!personActiveDays.length" class="muted empty">本月暂无到岗记录</div>
+            <div v-for="row in personActiveDays" :key="row.date" class="tl-item" @click="openPersonDay(row)">
+              <div class="tl-rail">
+                <span class="tl-dot" :class="{ today: row.date === personData?.today }" />
+                <span class="tl-line" />
+              </div>
+              <div class="tl-body">
+                <div class="tl-head">
+                  <b :class="{ 'is-today': row.date === personData?.today }">{{ row.date }}</b>
+                  <el-tag size="small" type="success" effect="plain">{{ row.count }} 人</el-tag>
+                  <el-tag size="small" type="info" effect="plain">{{ row.totalHours }} h</el-tag>
+                  <el-tag v-if="row.date === personData?.today" size="small" type="primary" effect="plain">今天</el-tag>
+                </div>
+                <el-tooltip placement="top" :show-after="200" :content="peopleTip(row)">
+                  <div class="tl-people">
+                    <span
+                      v-for="p in row.people"
+                      :key="p.id"
+                      class="tl-chip"
+                      @click.stop="$router.push('/members/' + p.id)"
+                    >
+                      {{ p.name }}<i>{{ p.hours }}h</i>
+                    </span>
+                  </div>
+                </el-tooltip>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 部门 / 项目 · 月历等 -->
+        <template v-else>
+          <div v-if="view === 'calendar'" class="cal">
+            <div v-for="w in WEEKDAYS" :key="'eh-' + w" class="cal-head muted">{{ w }}</div>
+            <div
+              v-for="(cell, i) in entityCalendarCells"
+              :key="'ec-' + i"
+              class="cal-cell"
+              :class="{
+                empty: !cell,
+                today: cell?.date === entityData?.today,
+                active: cell && cell.count > 0,
+                selected: cell && selectedDate === cell.date,
+              }"
+              @click="cell && openEntityDay(cell)"
+            >
+              <template v-if="cell">
+                <div class="cal-day">{{ Number(cell.date.slice(-2)) }}</div>
+                <div class="cal-count" :class="{ zero: !cell.count }">
+                  {{ cell.count ? `${cell.count} ${entityNoun}` : '—' }}
+                </div>
+                <el-tooltip
+                  v-if="cell.count"
+                  placement="top"
+                  :show-after="200"
+                  :content="entityTip(cell)"
+                >
+                  <div class="cal-names">{{ entityNamesPreview(cell) }}</div>
+                </el-tooltip>
+                <div v-else class="cal-names muted">无到岗</div>
+              </template>
+            </div>
+          </div>
+
+          <el-table
+            v-else-if="view === 'list'"
+            :data="entityActiveDays"
+            size="small"
+            stripe
+            empty-text="本月暂无到岗记录"
+          >
+            <el-table-column label="日期" width="120">
+              <template #default="{ row }">
+                <span :class="{ 'is-today': row.date === entityData?.today }">{{ row.date }}</span>
+                <el-tag
+                  v-if="row.date === entityData?.today"
+                  size="small"
+                  type="primary"
+                  effect="plain"
+                  class="today-tag"
+                >
+                  今天
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="entityNoun + '数'" width="90" prop="count" />
+            <el-table-column label="合计工时" width="100">
+              <template #default="{ row }">{{ row.totalHours }} h</template>
+            </el-table-column>
+            <el-table-column :label="entityNoun + '名单'" min-width="280">
+              <template #default="{ row }">
+                <el-tooltip placement="top" :show-after="200" :content="entityTip(row)">
+                  <div class="list-names">
+                    <el-tag
+                      v-for="e in row.entities.slice(0, 8)"
+                      :key="e.id"
+                      size="small"
+                      effect="plain"
+                    >
+                      {{ e.name }} {{ e.count }}人
+                    </el-tag>
+                    <el-tag v-if="row.entities.length > 8" size="small" type="info" effect="plain">
+                      +{{ row.entities.length - 8 }}
+                    </el-tag>
+                  </div>
+                </el-tooltip>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" text type="primary" @click="openEntityDay(row)">明细</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div v-else class="tl">
+            <div v-if="!entityActiveDays.length" class="muted empty">本月暂无到岗记录</div>
+            <div v-for="row in entityActiveDays" :key="row.date" class="tl-item" @click="openEntityDay(row)">
+              <div class="tl-rail">
+                <span class="tl-dot" :class="{ today: row.date === entityData?.today }" />
+                <span class="tl-line" />
+              </div>
+              <div class="tl-body">
+                <div class="tl-head">
+                  <b :class="{ 'is-today': row.date === entityData?.today }">{{ row.date }}</b>
+                  <el-tag size="small" type="success" effect="plain">{{ row.count }} {{ entityNoun }}</el-tag>
+                  <el-tag size="small" type="info" effect="plain">{{ row.totalHours }} h</el-tag>
+                  <el-tag v-if="row.date === entityData?.today" size="small" type="primary" effect="plain">今天</el-tag>
+                </div>
+                <el-tooltip placement="top" :show-after="200" :content="entityTip(row)">
+                  <div class="tl-people">
+                    <span v-for="e in row.entities" :key="e.id" class="tl-chip">
+                      {{ e.name }}<i>{{ e.count }}人 · {{ e.totalHours }}h</i>
+                    </span>
+                  </div>
+                </el-tooltip>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- 人员明细 -->
+    <el-drawer
+      v-model="personDayVisible"
+      :title="selectedDate ? `${selectedDate} 到岗明细` : '到岗明细'"
+      size="min(480px, 96vw)"
+    >
+      <template v-if="selectedPersonDay">
+        <div class="day-meta muted">
+          {{ selectedPersonDay.count }} 人 · 合计 {{ selectedPersonDay.totalHours }} 小时
+        </div>
+        <el-table :data="selectedPersonDay.people" size="small" empty-text="无人到岗">
           <el-table-column label="姓名" min-width="100">
             <template #default="{ row }">
               <a class="name-link" @click="$router.push('/members/' + row.id)">{{ row.name }}</a>
@@ -168,6 +324,38 @@
         </el-table>
       </template>
     </el-drawer>
+
+    <!-- 部门/项目明细 -->
+    <el-drawer
+      v-model="entityDayVisible"
+      :title="selectedDate ? `${selectedDate} ${entityNoun}到岗明细` : '到岗明细'"
+      size="min(560px, 96vw)"
+    >
+      <template v-if="selectedEntityDay">
+        <div class="day-meta muted">
+          {{ selectedEntityDay.count }} {{ entityNoun }} · 合计 {{ selectedEntityDay.totalHours }} 小时
+        </div>
+        <div v-for="e in selectedEntityDay.entities" :key="e.id" class="entity-block">
+          <div class="entity-block-head">
+            <b>{{ e.name }}</b>
+            <span class="muted">{{ e.count }} 人 · {{ e.totalHours }} h</span>
+          </div>
+          <el-table :data="e.people" size="small" empty-text="无人">
+            <el-table-column label="姓名" min-width="100">
+              <template #default="{ row }">
+                <a class="name-link" @click="$router.push('/members/' + row.id)">{{ row.name }}</a>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="tab === 'project'" label="部门" min-width="120">
+              <template #default="{ row }">{{ row.departmentName || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="工时" width="80">
+              <template #default="{ row }">{{ row.hours }} h</template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -177,65 +365,116 @@ import { ElMessage } from 'element-plus';
 import { mgmtApi } from '../api';
 
 type Person = { id: string; name: string; hours: number; departmentName: string | null };
-type Day = { date: string; count: number; totalHours: number; people: Person[] };
-type AttendancePayload = {
+type PersonDay = { date: string; count: number; totalHours: number; people: Person[] };
+type PersonPayload = {
   month: string;
   today: string;
   dayCount: number;
   monthCount: number;
   monthHours: number;
-  days: Day[];
+  days: PersonDay[];
 };
+
+type EntityBucket = {
+  id: string;
+  name: string;
+  count: number;
+  totalHours: number;
+  people: Person[];
+};
+type EntityDay = { date: string; count: number; totalHours: number; entities: EntityBucket[] };
+type EntityPayload = {
+  month: string;
+  today: string;
+  dayCount: number;
+  monthEntityCount: number;
+  monthCount: number;
+  monthHours: number;
+  entities: { id: string; name: string }[];
+  days: EntityDay[];
+};
+
+type TabName = 'attendance' | 'department' | 'project';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
-const tab = ref('attendance');
+const tab = ref<TabName>('attendance');
 const view = ref<'calendar' | 'list' | 'timeline'>('calendar');
 const month = ref(thisMonth());
-const data = ref<AttendancePayload | null>(null);
+const personData = ref<PersonPayload | null>(null);
+const entityData = ref<EntityPayload | null>(null);
 const loading = ref(false);
 const selectedDate = ref('');
-const dayVisible = ref(false);
+const personDayVisible = ref(false);
+const entityDayVisible = ref(false);
 
 function thisMonth() {
   const d = new Date();
-  // 展示层用本机日期即可；接口按北京月聚合，管理员基本都在国内时区
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
 const isCurrentMonth = computed(() => month.value === thisMonth());
-const activeDays = computed(() => (data.value?.days || []).filter((d) => d.count > 0));
-const activeDayCount = computed(() => activeDays.value.length);
-const selectedDay = computed(() => data.value?.days.find((d) => d.date === selectedDate.value) || null);
+const entityNoun = computed(() => (tab.value === 'department' ? '部门' : '项目'));
 
-/** 月历格子：按周一为首补齐前后空白 */
-const calendarCells = computed(() => {
-  const days = data.value?.days || [];
-  if (!days.length) return [] as (Day | null)[];
+const personActiveDays = computed(() => (personData.value?.days || []).filter((d) => d.count > 0));
+const entityActiveDays = computed(() => (entityData.value?.days || []).filter((d) => d.count > 0));
+const activeDayCount = computed(() =>
+  tab.value === 'attendance' ? personActiveDays.value.length : entityActiveDays.value.length,
+);
+
+const selectedPersonDay = computed(
+  () => personData.value?.days.find((d) => d.date === selectedDate.value) || null,
+);
+const selectedEntityDay = computed(
+  () => entityData.value?.days.find((d) => d.date === selectedDate.value) || null,
+);
+
+function buildCalendarCells<T extends { date: string }>(days: T[]): (T | null)[] {
+  if (!days.length) return [];
   const first = days[0].date;
   const [y, m, d] = first.split('-').map(Number);
-  const dow = (new Date(y, m - 1, d).getDay() + 6) % 7; // 0=周一
-  const cells: (Day | null)[] = Array.from({ length: dow }, () => null);
+  const dow = (new Date(y, m - 1, d).getDay() + 6) % 7;
+  const cells: (T | null)[] = Array.from({ length: dow }, () => null);
   cells.push(...days);
   while (cells.length % 7) cells.push(null);
   return cells;
-});
+}
 
-function namesPreview(day: Day) {
+const personCalendarCells = computed(() => buildCalendarCells(personData.value?.days || []));
+const entityCalendarCells = computed(() => buildCalendarCells(entityData.value?.days || []));
+
+function namesPreview(day: PersonDay) {
   if (!day.people.length) return '';
   const names = day.people.map((p) => p.name);
   if (names.length <= 3) return names.join('、');
   return `${names.slice(0, 2).join('、')} 等${names.length}人`;
 }
 
-function peopleTip(day: Day) {
+function peopleTip(day: PersonDay) {
   if (!day.people.length) return '无人到岗';
   return day.people.map((p) => `${p.name} ${p.hours}h`).join(' · ');
 }
 
-function openDay(day: Day) {
+function entityNamesPreview(day: EntityDay) {
+  if (!day.entities.length) return '';
+  const names = day.entities.map((e) => e.name);
+  if (names.length <= 3) return names.join('、');
+  return `${names.slice(0, 2).join('、')} 等${names.length}${entityNoun.value}`;
+}
+
+function entityTip(day: EntityDay) {
+  if (!day.entities.length) return '无到岗';
+  return day.entities.map((e) => `${e.name} ${e.count}人/${e.totalHours}h`).join(' · ');
+}
+
+function openPersonDay(day: PersonDay) {
   selectedDate.value = day.date;
-  dayVisible.value = true;
+  personDayVisible.value = true;
+}
+
+function openEntityDay(day: EntityDay) {
+  selectedDate.value = day.date;
+  entityDayVisible.value = true;
 }
 
 function shiftMonth(delta: number) {
@@ -250,13 +489,30 @@ function goThisMonth() {
   load();
 }
 
+function onTabChange() {
+  selectedDate.value = '';
+  personDayVisible.value = false;
+  entityDayVisible.value = false;
+  load();
+}
+
 async function load() {
   loading.value = true;
   try {
-    data.value = await mgmtApi.attendance(month.value);
+    if (tab.value === 'attendance') {
+      personData.value = await mgmtApi.attendance(month.value);
+      entityData.value = null;
+    } else if (tab.value === 'department') {
+      entityData.value = await mgmtApi.attendanceByDepartment(month.value);
+      personData.value = null;
+    } else {
+      entityData.value = await mgmtApi.attendanceByProject(month.value);
+      personData.value = null;
+    }
   } catch {
     ElMessage.error('到岗数据加载失败');
-    data.value = null;
+    personData.value = null;
+    entityData.value = null;
   } finally {
     loading.value = false;
   }
@@ -300,6 +556,12 @@ onMounted(load);
 .att-hint {
   margin-left: 8px;
   opacity: 0.75;
+}
+.entity-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
 .cal {
   display: grid;
@@ -452,6 +714,15 @@ onMounted(load);
 }
 .day-meta {
   margin-bottom: 12px;
+}
+.entity-block {
+  margin-bottom: 18px;
+}
+.entity-block-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
 }
 .name-link {
   color: #1b4fa8;

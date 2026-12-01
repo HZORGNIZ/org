@@ -1314,6 +1314,12 @@ export const aiCallsApi = {
 export const mgmtApi = {
   /** 人员到岗：某月全员已发布日报且工时>0 的按日聚合 */
   attendance: (month?: string) => api.get<any>('/mgmt/attendance', month ? { month } : undefined),
+  /** 部门到岗：按当前所属部门聚合 */
+  attendanceByDepartment: (month?: string) =>
+    api.get<any>('/mgmt/attendance/by-department', month ? { month } : undefined),
+  /** 项目到岗：按加入项目时间切段归属 */
+  attendanceByProject: (month?: string) =>
+    api.get<any>('/mgmt/attendance/by-project', month ? { month } : undefined),
 };
 
 // ---------- AI 管理（管理员） ----------
