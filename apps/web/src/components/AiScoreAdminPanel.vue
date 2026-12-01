@@ -3,7 +3,7 @@
     <div class="muted tip">
       <strong>AI 综合评估</strong>：每人 / 每项目 / 每部门一份<strong>多维整页报告</strong>。
       支持<strong>月度</strong>与<strong>周度</strong>；同一周期可反复跑批（如每天更新），确认发布后，
-      工作台「AI评估」、项目「AI项目管理」、部门「AI部门管理」看到同一份整页视图。
+      个人AI工作台「AI评估」、AI项目管理、AI部门管理看到同一份整页视图。
       部门报告下可下钻成员与关联项目；独立项目从项目维度查看。
     </div>
 

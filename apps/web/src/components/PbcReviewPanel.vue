@@ -44,7 +44,9 @@
         <el-table-column label="状态" width="170">
           <template #default="{ row }">
             <el-tag v-if="row.status === 'PENDING'" size="small" type="warning" effect="plain">待审批</el-tag>
-            <el-tag v-else-if="row.status === 'APPROVED'" size="small" type="success" effect="plain">已批准 · {{ row.approverName || '' }}</el-tag>
+            <el-tag v-else-if="row.status === 'APPROVED'" size="small" type="success" effect="plain">
+              已批准 · {{ row.approvedByAi ? '（AI代审）' : row.approverName || '' }}
+            </el-tag>
             <el-tag v-else size="small" type="info" effect="plain">已驳回 · {{ row.approverName || '' }}</el-tag>
           </template>
         </el-table-column>

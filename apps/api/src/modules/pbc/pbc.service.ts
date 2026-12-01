@@ -6,6 +6,7 @@ import { AiService } from '../ai/ai.service';
 import { rankExcludedUserIds } from '../../common/rank-exclude';
 import { deptAuthorityIds, deptRosterWhere, isDeptAuthority, ledDeptWhere } from '../../common/dept-authority';
 import { webLink } from '../../common/web-link';
+import { PbcAutoReviewQueue } from './pbc-auto-review.queue';
 
 /** 一条 PBC 计划事项：内容 + 分值；考核阶段追加逐条自评/上级评分字段（旧数据无这些字段即视为未评） */
 export interface PbcItem {
@@ -52,6 +53,8 @@ export interface PbcViewRow {
   items: PbcItem[];
   status: PbcStatusLite;
   approverName: string | null;
+  /** true 时展示为 AI代审（括弧说明） */
+  approvedByAi: boolean;
   approvedAt: Date | null;
   reviewComment: string | null;
   canApprove: boolean;
@@ -112,6 +115,8 @@ export interface PbcWindowRequestRow {
   canDecide: boolean;
 }
 
+const PBC_AUTO_REVIEW_KEY = 'pbc.autoReview.settings';
+
 @Injectable()
 export class PbcService {
   private readonly logger = new Logger(PbcService.name);
@@ -123,7 +128,58 @@ export class PbcService {
     private prisma: PrismaService,
     private dm: DingtalkDmService,
     private ai: AiService,
+    private autoReviewQueue: PbcAutoReviewQueue,
   ) {}
+
+  /** AI 自动代审配置 */
+  async getAutoReviewSettings() {
+    const row = await this.prisma.setting.findUnique({ where: { key: PBC_AUTO_REVIEW_KEY } });
+    const raw = row?.value;
+    const cfg =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as { enabled?: boolean; delayMinutes?: number; autoDecompose?: boolean })
+        : {};
+    const delay = Number(cfg.delayMinutes) === 60 ? 60 : 30;
+    return {
+      enabled: !!cfg.enabled,
+      delayMinutes: delay as 30 | 60,
+      autoDecompose: cfg.autoDecompose !== false, // 默认勾选拆解
+    };
+  }
+
+  async saveAutoReviewSettings(patch: { enabled?: boolean; delayMinutes?: number; autoDecompose?: boolean }) {
+    const cur = await this.getAutoReviewSettings();
+    const delayRaw = patch.delayMinutes != null ? Number(patch.delayMinutes) : cur.delayMinutes;
+    const next = {
+      enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled,
+      delayMinutes: (delayRaw === 60 ? 60 : 30) as 30 | 60,
+      autoDecompose: typeof patch.autoDecompose === 'boolean' ? patch.autoDecompose : cur.autoDecompose,
+    };
+    await this.prisma.setting.upsert({
+      where: { key: PBC_AUTO_REVIEW_KEY },
+      create: { key: PBC_AUTO_REVIEW_KEY, value: next as any },
+      update: { value: next as any },
+    });
+    return next;
+  }
+
+  /** AI 代审记录（含人工可读括弧说明） */
+  async listAiApproveLogs(month?: string, take = 80) {
+    const where: any = { action: { in: ['APPROVE_AI', 'DECOMPOSE_AI'] } };
+    if (month && MONTH_RE.test(month.trim())) where.month = month.trim();
+    const rows = await this.prisma.pbcReviewLog.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(200, Math.max(1, take)),
+    });
+    return {
+      logs: rows.map((r) => ({
+        ...r,
+        label: r.action === 'DECOMPOSE_AI' ? 'AI代审·拆解任务' : 'AI代审',
+        displayApprover: 'AI代审',
+      })),
+    };
+  }
 
   /** 当前用户某月 PBC：无记录返回空计划（items: [], total: 0, status: DRAFT）；附带考核轴与自评可用信息 */
   async getMine(userId: string, month: string) {
@@ -149,7 +205,15 @@ export class PbcService {
       total: row?.total ?? 0,
       status,
       locked: status === 'APPROVED',
-      approverName: row?.approvedById ? await this.userName(row.approvedById) : null,
+      approvedByAi: !!row?.approvedByAi,
+      approverName:
+        status === 'APPROVED'
+          ? row?.approvedByAi
+            ? 'AI代审'
+            : row?.approvedById
+              ? await this.userName(row.approvedById)
+              : null
+          : null,
       approvedAt: row?.approvedAt ?? null,
       reviewComment: row?.reviewComment ?? null,
       reviewerName: row?.reviewedById ? await this.userName(row.reviewedById) : null,
@@ -292,7 +356,17 @@ export class PbcService {
       where: { ownerId_month: { ownerId: userId, month: m } },
       create: { ownerId: userId, month: m, items: cleaned as any, total, status },
       // 重新提交（含被退回后修改重提）：清空上一次的退回意见与审批痕迹，回到待审批
-      update: { items: cleaned as any, total, status, reviewComment: null, reviewedById: null, reviewedAt: null, approvedById: null, approvedAt: null },
+      update: {
+        items: cleaned as any,
+        total,
+        status,
+        reviewComment: null,
+        reviewedById: null,
+        reviewedAt: null,
+        approvedById: null,
+        approvedAt: null,
+        approvedByAi: false,
+      },
     });
     // 成员写完（非清空）PBC 后实时钉钉私聊部门负责人（与日报/周报同一 reportNotifyLeader 开关 gating，fire-and-forget）
     if (cleaned.length) {
@@ -301,6 +375,10 @@ export class PbcService {
         ...cleaned.map((it) => `· ${it.content}（${it.score}分）`),
       ].join('\n');
       void this.dm.notifyDeptLeader(userId, { kind: '月度 PBC', excerpt });
+      // AI 自动代审：提交后按配置延时排队（覆盖同月旧任务）
+      void this.enqueueAutoReviewIfEnabled(userId, m);
+    } else {
+      await this.autoReviewQueue.cancel(userId, m).catch(() => undefined);
     }
     return {
       month: m,
@@ -319,11 +397,36 @@ export class PbcService {
   private async assemble(viewer: { id: string; role: string }, owners: OwnerLite[], month: string): Promise<PbcViewRow[]> {
     const rows = await this.prisma.pbc.findMany({
       where: { month, ownerId: { in: owners.map((o) => o.id) } },
-      select: { ownerId: true, items: true, total: true, status: true, approvedById: true, approvedAt: true, reviewComment: true, updatedAt: true, decomposedAt: true, reviewStatus: true, pbcLeaderId: true, selfSummary: true, selfTotal: true, leaderTotal: true, leaderComment: true, selfAt: true, leaderAt: true },
+      select: {
+        ownerId: true,
+        items: true,
+        total: true,
+        status: true,
+        approvedById: true,
+        approvedAt: true,
+        approvedByAi: true,
+        reviewComment: true,
+        updatedAt: true,
+        decomposedAt: true,
+        reviewStatus: true,
+        pbcLeaderId: true,
+        selfSummary: true,
+        selfTotal: true,
+        leaderTotal: true,
+        leaderComment: true,
+        selfAt: true,
+        leaderAt: true,
+      },
     });
     const byOwner = new Map(rows.map((r) => [r.ownerId, r]));
     // 批量解析审批人姓名
-    const approverIds = [...new Set(rows.filter((r) => r.status === 'APPROVED' && r.approvedById).map((r) => r.approvedById as string))];
+    const approverIds = [
+      ...new Set(
+        rows
+          .filter((r) => r.status === 'APPROVED' && r.approvedById && !r.approvedByAi)
+          .map((r) => r.approvedById as string),
+      ),
+    ];
     const nameMap = new Map<string, string>();
     if (approverIds.length) {
       const users = await this.prisma.user.findMany({ where: { id: { in: approverIds } }, select: { id: true, name: true } });
@@ -343,6 +446,7 @@ export class PbcService {
       const reviewStatus = (r?.reviewStatus as 'NOT_STARTED' | 'SELF_DONE' | 'LEADER_DONE') ?? 'NOT_STARTED';
       const planReady = status === 'SUBMITTED' || status === 'APPROVED';
       const isLeader = !!r?.pbcLeaderId && r.pbcLeaderId === viewer.id;
+      const approvedByAi = !!(status === 'APPROVED' && r?.approvedByAi);
       return {
         userId: o.id,
         name: o.name,
@@ -352,7 +456,15 @@ export class PbcService {
         itemCount: items.length,
         items,
         status,
-        approverName: status === 'APPROVED' && r?.approvedById ? nameMap.get(r.approvedById) ?? null : null,
+        approvedByAi,
+        approverName:
+          status === 'APPROVED'
+            ? approvedByAi
+              ? 'AI代审'
+              : r?.approvedById
+                ? nameMap.get(r.approvedById) ?? null
+                : null
+            : null,
         approvedAt: status === 'APPROVED' ? r?.approvedAt ?? null : null,
         reviewComment: r?.reviewComment ?? null,
         canApprove: this.canViewerApprove(viewer, o),
@@ -655,23 +767,42 @@ export class PbcService {
   /** 审批通过某成员某月 PBC（锁定，成员不可再改） */
   async approve(me: { id: string; role: string; name: string }, ownerId: string, month: string) {
     const { owner, row } = await this.loadApprovable(me, ownerId, month);
+    const m = month.trim();
+    await this.autoReviewQueue.cancel(ownerId, m).catch(() => undefined);
     const updated = await this.prisma.pbc.update({
       where: { id: row.id },
-      data: { status: 'APPROVED', approvedById: me.id, approvedAt: new Date(), reviewComment: null, reviewedById: null, reviewedAt: null },
+      data: {
+        status: 'APPROVED',
+        approvedById: me.id,
+        approvedAt: new Date(),
+        approvedByAi: false,
+        reviewComment: null,
+        reviewedById: null,
+        reviewedAt: null,
+      },
     });
-    void this.notifyDecision(owner, me.name, month.trim(), true);
-    return { userId: ownerId, month: month.trim(), status: updated.status as PbcStatusLite, approverName: me.name, approvedAt: updated.approvedAt };
+    void this.notifyDecision(owner, me.name, m, true);
+    return {
+      userId: ownerId,
+      month: m,
+      status: updated.status as PbcStatusLite,
+      approverName: me.name,
+      approvedByAi: false,
+      approvedAt: updated.approvedAt,
+    };
   }
 
   /** 允许修改（撤回审批）：APPROVED → SUBMITTED，清空审批信息，成员可再次编辑 */
   async revoke(me: { id: string; role: string; name: string }, ownerId: string, month: string) {
     const { owner, row } = await this.loadApprovable(me, ownerId, month);
+    const m = month.trim();
+    await this.autoReviewQueue.cancel(ownerId, m).catch(() => undefined);
     const updated = await this.prisma.pbc.update({
       where: { id: row.id },
-      data: { status: 'SUBMITTED', approvedById: null, approvedAt: null },
+      data: { status: 'SUBMITTED', approvedById: null, approvedAt: null, approvedByAi: false },
     });
-    void this.notifyDecision(owner, me.name, month.trim(), false);
-    return { userId: ownerId, month: month.trim(), status: updated.status as PbcStatusLite };
+    void this.notifyDecision(owner, me.name, m, false);
+    return { userId: ownerId, month: m, status: updated.status as PbcStatusLite };
   }
 
   /**
@@ -683,6 +814,8 @@ export class PbcService {
     const { owner, row } = await this.loadApprovable(me, ownerId, month);
     const text = (comment ?? '').trim();
     if (!text) throw new BadRequestException('请填写退回修改意见');
+    const m = month.trim();
+    await this.autoReviewQueue.cancel(ownerId, m).catch(() => undefined);
     const updated = await this.prisma.pbc.update({
       where: { id: row.id },
       data: {
@@ -692,10 +825,160 @@ export class PbcService {
         reviewedAt: new Date(),
         approvedById: null,
         approvedAt: null,
+        approvedByAi: false,
       },
     });
-    void this.notifyReject(owner, me.name, month.trim(), text);
-    return { userId: ownerId, month: month.trim(), status: updated.status as PbcStatusLite };
+    void this.notifyReject(owner, me.name, m, text);
+    return { userId: ownerId, month: m, status: updated.status as PbcStatusLite };
+  }
+
+  private async enqueueAutoReviewIfEnabled(ownerId: string, month: string) {
+    try {
+      const sch = await this.getAutoReviewSettings();
+      if (!sch.enabled) {
+        await this.autoReviewQueue.cancel(ownerId, month);
+        return;
+      }
+      await this.autoReviewQueue.schedule(
+        ownerId,
+        month,
+        sch.delayMinutes * 60 * 1000,
+        sch.autoDecompose,
+      );
+    } catch (e: any) {
+      this.logger.warn(`排队 AI 代审失败: ${e?.message || e}`);
+    }
+  }
+
+  private async resolveAiActor(): Promise<{ id: string; name: string; role: string }> {
+    const admin = await this.prisma.user.findFirst({
+      where: { role: 'ADMIN', active: true },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, role: true },
+    });
+    if (!admin) throw new BadRequestException('系统无可用管理员，无法执行 AI 代审');
+    return { id: admin.id, name: 'AI代审', role: String(admin.role) };
+  }
+
+  /**
+   * AI 自动代审：等同人工「审批通过」；可选继续拆解并创建任务
+   * - 仅当仍为 SUBMITTED 时生效；人工已审则跳过
+   * - 审批人展示为「AI代审」；留痕写入 PbcReviewLog
+   */
+  async approveByAi(ownerId: string, month: string, opts: { decompose?: boolean } = {}) {
+    const m = (month || '').trim();
+    if (!MONTH_RE.test(m)) return { skipped: true, reason: 'bad_month' };
+    const row = await this.prisma.pbc.findUnique({ where: { ownerId_month: { ownerId, month: m } } });
+    if (!row) return { skipped: true, reason: 'missing' };
+    if (row.status === 'APPROVED') return { skipped: true, reason: 'already_approved' };
+    if (row.status !== 'SUBMITTED') return { skipped: true, reason: `status_${row.status}` };
+    const items = (row.items as unknown as PbcItem[]) ?? [];
+    if (!items.length) return { skipped: true, reason: 'empty' };
+
+    const owner = (await this.prisma.user.findUnique({
+      where: { id: ownerId },
+      select: this.ownerSelect(),
+    })) as unknown as OwnerLite | null;
+    if (!owner) return { skipped: true, reason: 'no_owner' };
+
+    const actor = await this.resolveAiActor();
+    const decompose = opts.decompose !== false;
+
+    await this.prisma.pbc.update({
+      where: { id: row.id },
+      data: {
+        status: 'APPROVED',
+        approvedById: actor.id,
+        approvedAt: new Date(),
+        approvedByAi: true,
+        reviewComment: null,
+        reviewedById: null,
+        reviewedAt: null,
+      },
+    });
+
+    await this.prisma.pbcReviewLog.create({
+      data: {
+        month: m,
+        ownerId,
+        ownerName: owner.name,
+        actorId: actor.id,
+        actorName: 'AI代审',
+        action: 'APPROVE_AI',
+        fromStatus: 'SUBMITTED',
+        toStatus: 'APPROVED',
+        note: decompose ? 'AI代审 · 将自动拆解任务' : 'AI代审 · 未拆解任务',
+      },
+    });
+
+    void this.notifyDecision(owner, 'AI代审', m, true);
+
+    let decomposeResult: any = null;
+    if (decompose) {
+      try {
+        decomposeResult = await this.autoDecomposeAndCreate(actor, ownerId, m);
+        await this.prisma.pbcReviewLog.create({
+          data: {
+            month: m,
+            ownerId,
+            ownerName: owner.name,
+            actorId: actor.id,
+            actorName: 'AI代审',
+            action: 'DECOMPOSE_AI',
+            fromStatus: 'APPROVED',
+            toStatus: 'APPROVED',
+            note: decomposeResult?.skipped
+              ? `AI代审拆解跳过：${decomposeResult.reason || ''}`
+              : `AI代审拆解完成：创建 ${decomposeResult?.created ?? 0} 条任务`,
+          },
+        });
+      } catch (e: any) {
+        this.logger.warn(`AI 代审拆解失败 ${owner.name}/${m}: ${e?.message || e}`);
+        await this.prisma.pbcReviewLog.create({
+          data: {
+            month: m,
+            ownerId,
+            ownerName: owner.name,
+            actorId: actor.id,
+            actorName: 'AI代审',
+            action: 'DECOMPOSE_AI',
+            fromStatus: 'APPROVED',
+            toStatus: 'APPROVED',
+            note: `AI代审拆解失败：${String(e?.message || e).slice(0, 200)}`,
+          },
+        });
+      }
+    }
+
+    return {
+      skipped: false,
+      userId: ownerId,
+      month: m,
+      approvedByAi: true,
+      approverName: 'AI代审',
+      decompose: decomposeResult,
+    };
+  }
+
+  /** 无人工确认：分解 + 落库到默认项目（与弹窗「确认创建」同效果） */
+  private async autoDecomposeAndCreate(
+    actor: { id: string; name: string; role: string },
+    ownerId: string,
+    month: string,
+  ) {
+    const fresh = await this.prisma.pbc.findUnique({ where: { ownerId_month: { ownerId, month } } });
+    if (!fresh || fresh.status !== 'APPROVED') return { skipped: true, reason: 'not_approved' };
+    if (fresh.decomposedAt) return { skipped: true, reason: 'already_decomposed' };
+
+    const preview = await this.decompose(actor, ownerId, month);
+    if (!preview.defaultProjectId) return { skipped: true, reason: 'no_project' };
+    const tasks = (preview.tasks || []).map((t) => ({
+      ...t,
+      projectId: preview.defaultProjectId!,
+    }));
+    if (!tasks.length) return { skipped: true, reason: 'no_tasks' };
+    const created = await this.createTasksFromPbc(actor, ownerId, month, tasks, preview.defaultProjectId!);
+    return { skipped: false, created: created.created, projects: created.projects, degraded: preview.degraded };
   }
 
   /**

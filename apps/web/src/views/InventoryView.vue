@@ -2,7 +2,7 @@
   <div class="page">
     <div class="page-head">
       <div class="head-main">
-        <div class="page-title">项目盘点</div>
+        <div class="page-title">资产盘点</div>
         <div class="muted small">服务知识台账：项目形态 / 管理员 / 服务器 / 域名 一眼看全</div>
       </div>
       <div class="stat-row">
@@ -23,7 +23,7 @@
 
     <el-tabs v-model="activeTab" class="inv-tabs">
       <!-- ================= 项目盘点 ================= -->
-      <el-tab-pane label="项目盘点" name="inventory">
+      <el-tab-pane label="资产盘点" name="inventory">
         <div class="bar">
           <div class="bar-left">
             <el-input

@@ -1,21 +1,21 @@
 <template>
   <div class="page">
     <div class="page-title-row">
-      <div class="page-title">工作台</div>
+      <div class="page-title">个人AI工作台</div>
       <el-button v-if="canViewTeam" size="small" plain type="primary" @click="goCompanyWeekly">
         <el-icon><DocumentCopy /></el-icon>&nbsp;公司/部门周报聚合
       </el-button>
     </div>
 
-    <!-- 大 tab：我的待办（首）/ 日报 / 周报 / PBC / 任务 / …；「我的日程」已迁至管理员菜单「老板分身」 -->
+    <!-- 大 tab：AI评估（首）/ 我的待办 / 日报 / 周报 / PBC / 任务 / …；「我的日程」已迁至管理员菜单「老板分身」 -->
     <el-tabs v-model="tab" class="rm-tabs" @tab-change="onTabChange">
+      <el-tab-pane label="AI评估" name="ai-score" lazy />
       <el-tab-pane name="todo">
         <template #label>
           我的待办
           <el-badge v-if="todoBadge > 0" :value="todoBadge" :max="99" class="todo-badge" />
         </template>
       </el-tab-pane>
-      <el-tab-pane label="AI评估" name="ai-score" lazy />
       <el-tab-pane label="日报" name="daily" />
       <el-tab-pane label="周报" name="weekly" />
       <el-tab-pane label="PBC 月计划" name="pbc" />
@@ -192,7 +192,7 @@
             type="success"
             :closable="false"
             show-icon
-            :title="`本月 PBC 已由${pbcApprover ? `「${pbcApprover}」` : '负责人'}审批通过并锁定`"
+            :title="pbcLockTitle"
             description="如需修改，请联系审批人点击「允许修改」后重新编辑。"
           />
           <el-alert
@@ -752,7 +752,7 @@ const router = useRouter();
 
 // ---- 大 tab（我的待办 / AI评估 / 日报 / 周报 / PBC / 任务 / …）----
 type TabKey = 'todo' | 'ai-score' | 'daily' | 'weekly' | 'pbc' | 'task' | 'board' | 'hours' | 'schedule' | 'ideas';
-const TAB_KEYS: TabKey[] = ['todo', 'ai-score', 'daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas'];
+const TAB_KEYS: TabKey[] = ['ai-score', 'todo', 'daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas'];
 const TAB_TYPE: Record<string, 'DAILY' | 'WEEKLY' | 'PBC' | undefined> = {
   daily: 'DAILY',
   weekly: 'WEEKLY',
@@ -1146,6 +1146,16 @@ const pbcTotal = computed(() => pbcItems.value.reduce((s, it) => s + (Number(it.
 const pbcStatus = ref<PbcStatus>('DRAFT');
 const pbcLocked = ref(false);
 const pbcApprover = ref<string | null>(null);
+const pbcApprovedByAi = ref(false);
+const pbcLockTitle = computed(() => {
+  const who =
+    pbcApprovedByAi.value || pbcApprover.value === 'AI代审'
+      ? '（AI代审）'
+      : pbcApprover.value
+        ? `「${pbcApprover.value}」`
+        : '负责人';
+  return `本月 PBC 已由${who}审批通过并锁定`;
+});
 // 退回修改意见（本人视角展示，重新提交后清空）
 const pbcReviewComment = ref<string | null>(null);
 const pbcReviewer = ref<string | null>(null);
@@ -1248,6 +1258,7 @@ async function loadPbc() {
     if (!pbcItems.value.length) pbcItems.value = [{ content: '', score: 0, selfScore: null, selfReason: null, leaderScore: null, leaderComment: null }];
     pbcStatus.value = r.status ?? 'DRAFT';
     pbcLocked.value = !!r.locked;
+    pbcApprovedByAi.value = !!(r as any).approvedByAi || r.approverName === 'AI代审';
     pbcApprover.value = r.approverName ?? null;
     pbcReviewComment.value = r.reviewComment ?? null;
     pbcReviewer.value = (r as any).reviewerName ?? null;

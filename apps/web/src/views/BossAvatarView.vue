@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <div class="page-title">老板分身</div>
+    <div class="page-title">老板AI分身</div>
     <div class="muted tip">
       管理员专属日程：用时间轴记事项与外出（不再管开放可约）。
       团队来公司请用

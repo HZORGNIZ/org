@@ -413,7 +413,7 @@
     <div class="page-card">
       <div class="muted digest-tip" style="margin-bottom: 10px">
         定时任务已收拢到侧栏
-        <a class="name-link" @click="$router.push('/ai-mgmt')">AI 管理</a>
+        <a class="name-link" @click="$router.push('/ai-mgmt')">AI管理工作台</a>
         ，此处仍可改进展私聊时间。
       </div>
       <div class="page-title sub">每日团队进展私聊汇总（发送时间）</div>
@@ -458,7 +458,7 @@
 
     <div class="muted digest-tip" style="margin-bottom: 10px">
       AI 定时发送（日志/提醒等）请到侧栏
-      <a class="name-link" @click="$router.push('/ai-mgmt')">AI 管理</a>
+      <a class="name-link" @click="$router.push('/ai-mgmt')">AI管理工作台</a>
       ；本页保留小助手总闸与日志快捷操作。
     </div>
 
@@ -515,7 +515,7 @@
 
     <div class="muted digest-tip" style="margin-bottom: 10px">
       工时排名 / 小组小结的开关与时间、发群请优先在
-      <a class="name-link" @click="$router.push('/ai-mgmt')">AI 管理</a>
+      <a class="name-link" @click="$router.push('/ai-mgmt')">AI管理工作台</a>
       统一配置；本页仍可预览与立即发送。
     </div>
 

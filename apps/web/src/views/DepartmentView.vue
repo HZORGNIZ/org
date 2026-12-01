@@ -1,7 +1,7 @@
 <template>
   <div class="page" :class="{ embedded }">
     <div class="page-title" :class="{ 'title-embedded': embedded }">
-      <span v-if="!embedded">部门</span>
+      <span v-if="!embedded">AI部门管理</span>
       <el-select v-if="switchable.length > 1" v-model="deptId" style="width: 200px" @change="loadDetail">
         <el-option v-for="d in switchable" :key="d.id" :label="d.name" :value="d.id" />
       </el-select>
@@ -68,6 +68,10 @@
       </div>
 
       <el-tabs v-model="tab" class="page-card dept-tabs">
+        <el-tab-pane label="AI部门管理" name="ai-score" lazy>
+          <AiScorePanel mode="department" :department-id="deptId" />
+        </el-tab-pane>
+
         <!-- 部门内项目：仅人工「主要关联」口径（165 改回：按成员并集会灌入跨部门挂靠负责人的不相干项目） -->
         <el-tab-pane label="项目" name="projects">
           <div v-if="!detail.projects.length" class="muted empty">该部门暂无主要关联项目（在项目详情页「编辑 → 主要关联部门」中关联后显示）</div>
@@ -233,10 +237,6 @@
             </el-table-column>
           </el-table>
           <div v-if="!pbcDept.length && !pbcLoading" class="muted empty">该部门暂无成员</div>
-        </el-tab-pane>
-
-        <el-tab-pane label="AI部门管理" name="ai-score" lazy>
-          <AiScorePanel mode="department" :department-id="detail.id" />
         </el-tab-pane>
 
         <!-- 日报规则（仅管理员/部门负责人）：设定成员多久写一次 + 未写时钉钉提醒 -->

@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <div class="page-title">管理工作</div>
+    <div class="page-title">真人管理工作台</div>
 
     <el-tabs v-model="tab" class="mgmt-tabs" @tab-change="onTabChange">
       <el-tab-pane label="人员到岗" name="attendance" />

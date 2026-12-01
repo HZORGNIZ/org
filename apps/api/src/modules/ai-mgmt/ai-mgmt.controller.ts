@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { CurrentUser, CurrentUserPayload } from '../../common/current-user.decorator';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { Roles } from '../../common/roles.decorator';
+import { PbcService } from '../pbc/pbc.service';
 import { AiJobPatch, AiMgmtService } from './ai-mgmt.service';
 import { AiPbcAdminService } from './ai-pbc-admin.service';
 import { AiTaskDecomposeService, DecomposeMode, ProposedTask } from './ai-task-decompose.service';
@@ -16,6 +17,7 @@ export class AiMgmtController {
     private aiMgmt: AiMgmtService,
     private taskDecompose: AiTaskDecomposeService,
     private pbcAdmin: AiPbcAdminService,
+    private pbc: PbcService,
   ) {}
 
   /** 定时任务列表 + 快捷预设 */
@@ -147,5 +149,24 @@ export class AiMgmtController {
     },
   ) {
     return this.pbcAdmin.remindBatch(me, body || {});
+  }
+
+  /** AI PBC 自动代审配置 */
+  @Get('pbc/auto-review')
+  pbcAutoReviewGet() {
+    return this.pbc.getAutoReviewSettings();
+  }
+
+  @Post('pbc/auto-review')
+  pbcAutoReviewSave(
+    @Body() body: { enabled?: boolean; delayMinutes?: number; autoDecompose?: boolean },
+  ) {
+    return this.pbc.saveAutoReviewSettings(body || {});
+  }
+
+  /** AI 代审记录 */
+  @Get('pbc/auto-review/logs')
+  pbcAutoReviewLogs(@Query('month') month?: string) {
+    return this.pbc.listAiApproveLogs(month);
   }
 }

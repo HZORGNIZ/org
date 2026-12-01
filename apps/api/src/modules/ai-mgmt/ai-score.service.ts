@@ -453,6 +453,79 @@ export class AiScoreService {
     };
   }
 
+  /**
+   * 只读瀑布流：最近已发布评估（月/周混排），不做筛选；每条带 period 标签
+   * - 同 periodType+periodKey 只保留最新一条 PUBLISHED
+   */
+  async publishedFeed(
+    scope: { kind: 'user' | 'project' | 'department'; id: string },
+    take = 16,
+  ) {
+    const limit = Math.min(40, Math.max(1, take));
+    const runs = await this.prisma.aiScoreRun.findMany({
+      where: { status: 'PUBLISHED' },
+      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+      take: 60,
+      include: {
+        users: { orderBy: [{ totalScore: 'desc' }, { userId: 'asc' }] },
+        projects: { orderBy: [{ totalScore: 'desc' }, { projectId: 'asc' }] },
+        depts: { orderBy: [{ totalScore: 'desc' }, { departmentId: 'asc' }] },
+      },
+    });
+
+    const seen = new Set<string>();
+    const items: any[] = [];
+    for (const raw of runs) {
+      const periodType = (raw.periodType || 'MONTH') as string;
+      const periodKey = raw.periodKey || raw.month;
+      const dedupe = `${periodType}:${periodKey}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+
+      const run = await this.hydrateRun(raw);
+      let score: any = null;
+      let members: any[] = [];
+      let users: any[] = [];
+      let projects: any[] = [];
+      let title = '';
+
+      if (scope.kind === 'user') {
+        score = (run.users || []).find((u: any) => u.userId === scope.id) || null;
+        if (!score) continue;
+        title = score.userName || '个人评估';
+      } else if (scope.kind === 'project') {
+        score = (run.projects || []).find((p: any) => p.projectId === scope.id) || null;
+        if (!score) continue;
+        title = score.projectName || '项目评估';
+        members = Array.isArray(score.memberScores) ? score.memberScores : [];
+      } else {
+        score = (run.depts || []).find((d: any) => d.departmentId === scope.id) || null;
+        if (!score) continue;
+        title = score.departmentName || '部门评估';
+        users = (run.users || []).filter((u: any) => u.departmentId === scope.id);
+        projects = (run.projects || []).filter((p: any) => (p.departmentIds || []).includes(scope.id));
+      }
+
+      items.push({
+        runId: run.id,
+        periodType,
+        periodKey,
+        month: run.month,
+        publishedAt: run.publishedAt,
+        title,
+        score,
+        members,
+        users,
+        projects,
+        periodLabel:
+          String(periodType).toUpperCase() === 'WEEK' ? `周度 ${periodKey}` : `月度 ${periodKey}`,
+      });
+      if (items.length >= limit) break;
+    }
+
+    return { items };
+  }
+
   private async hydrateRun(run: any) {
     const userIds = [...new Set((run.users || []).map((u: any) => String(u.userId)))] as string[];
     const projectIds = [...new Set((run.projects || []).map((p: any) => String(p.projectId)))] as string[];

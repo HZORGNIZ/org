@@ -16,8 +16,8 @@
       <!-- 状态标签居左，审批操作按钮靠右上角 -->
       <div class="pv-status">
         <el-tag :type="STATUS_TYPE[row.status] || 'info'" effect="plain">{{ STATUS_LABEL[row.status] || row.status }}</el-tag>
-        <span v-if="row.status === 'APPROVED' && row.approverName" class="muted">
-          审批人：{{ row.approverName }}{{ row.approvedAt ? ` · ${fmt(row.approvedAt, 'YYYY-MM-DD HH:mm')}` : '' }}
+        <span v-if="row.status === 'APPROVED' && (row.approverName || row.approvedByAi)" class="muted">
+          审批人：{{ row.approvedByAi ? '（AI代审）' : row.approverName }}{{ row.approvedAt ? ` · ${fmt(row.approvedAt, 'YYYY-MM-DD HH:mm')}` : '' }}
         </span>
         <span v-if="row.canApprove && row.hasPbc" class="pv-status-actions">
           <el-button

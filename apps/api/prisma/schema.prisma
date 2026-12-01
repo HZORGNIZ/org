@@ -1101,8 +1101,9 @@ model Pbc {
   items        Json // [{ content, score }]
   total        Int       @default(0) // 冗余分值合计（服务层校验写入时必为 100）
   status       PbcStatus @default(DRAFT) // 审批状态
-  approvedById String? // 审批人 userId（负责人/管理员），撤回时清空
+  approvedById String? // 审批人 userId（负责人/管理员），撤回时清空；AI 代审时落系统管理员 id 作审计锚点
   approvedAt   DateTime? // 审批通过时间
+  approvedByAi Boolean   @default(false) // true=AI 自动代审（展示「AI代审」）
   reviewComment String? // 最近一次「退回修改」时审批人填写的修改意见（成员重新提交后清空）
   reviewedById String? // 最近一次退回修改的审批人 userId
   reviewedAt   DateTime? // 最近一次退回修改时间
@@ -1163,14 +1164,15 @@ model PbcReviewLog {
   ownerName   String // 快照
   actorId     String // 操作人（ADMIN）
   actorName   String // 快照
-  action      String // REVOKE_LEADER_REVIEW
-  fromStatus  String // 撤销前状态：LEADER_DONE
-  toStatus    String // 撤销后状态：SELF_DONE
+  action      String // REVOKE_LEADER_REVIEW / APPROVE_AI / DECOMPOSE_AI
+  fromStatus  String // 撤销前状态：LEADER_DONE；AI 审批可为 SUBMITTED
+  toStatus    String // 撤销后状态：SELF_DONE；AI 审批为 APPROVED
   leaderTotal Int? // 撤销时已被作废的最终得分
-  note        String? // 操作备注
+  note        String? // 操作备注（如「AI代审 · 已拆解任务」）
   createdAt   DateTime @default(now())
 
   @@index([ownerId, month])
+  @@index([action, createdAt])
   @@index([createdAt])
 }
 

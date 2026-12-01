@@ -847,6 +847,8 @@ export interface PbcRow {
   status: PbcStatus;
   approverName: string | null;
   approvedAt: string | null;
+  /** true=AI 自动代审（展示「AI代审」） */
+  approvedByAi?: boolean;
   reviewComment: string | null;
   canApprove: boolean;
   isSelf: boolean;
@@ -1397,6 +1399,12 @@ export const aiMgmtApi = {
     projectId?: string | null;
     autoMissing?: boolean;
   }) => api.post<any>('/ai-mgmt/pbc/remind', data),
+  /** AI PBC 自动代审 */
+  pbcAutoReview: () => api.get<any>('/ai-mgmt/pbc/auto-review'),
+  pbcAutoReviewSave: (data: { enabled?: boolean; delayMinutes?: number; autoDecompose?: boolean }) =>
+    api.post<any>('/ai-mgmt/pbc/auto-review', data),
+  pbcAutoReviewLogs: (month?: string) =>
+    api.get<any>('/ai-mgmt/pbc/auto-review/logs', month ? { month } : undefined),
   /** AI 评估跑批（月/周） */
   scoreRuns: (params?: { month?: string; periodType?: string } | string) => {
     const q =
@@ -1425,7 +1433,7 @@ export const aiMgmtApi = {
   }) => api.post<any>('/ai-mgmt/scores/schedule', data),
 };
 
-/** AI 评估只读（已发布整页报告 · 月/周） */
+/** AI 评估只读（已发布整页报告 · 月/周瀑布流） */
 export const aiScoresApi = {
   published: (params?: { month?: string; periodType?: string; period?: string } | string) => {
     const q = typeof params === 'string' ? { month: params } : params || undefined;
@@ -1435,6 +1443,7 @@ export const aiScoresApi = {
     const q = typeof params === 'string' ? { month: params } : params || undefined;
     return api.get<any>('/ai-scores/me', q);
   },
+  meFeed: () => api.get<any>('/ai-scores/me/feed'),
   project: (
     id: string,
     params?: { month?: string; periodType?: string; period?: string } | string,
@@ -1442,6 +1451,7 @@ export const aiScoresApi = {
     const q = typeof params === 'string' ? { month: params } : params || undefined;
     return api.get<any>(`/ai-scores/projects/${id}`, q);
   },
+  projectFeed: (id: string) => api.get<any>(`/ai-scores/projects/${id}/feed`),
   department: (
     id: string,
     params?: { month?: string; periodType?: string; period?: string } | string,
@@ -1449,6 +1459,7 @@ export const aiScoresApi = {
     const q = typeof params === 'string' ? { month: params } : params || undefined;
     return api.get<any>(`/ai-scores/departments/${id}`, q);
   },
+  departmentFeed: (id: string) => api.get<any>(`/ai-scores/departments/${id}/feed`),
 };
 
 // ---------- 到岗预约（近 7 天开放可来 + 成员登记） ----------

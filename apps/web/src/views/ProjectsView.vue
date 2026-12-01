@@ -1,7 +1,7 @@
 <template>
   <div class="page">
     <div class="page-title">
-      项目
+      AI项目管理
       <el-button type="primary" @click="openCreateDialog">
         <el-icon><Plus /></el-icon>&nbsp;新建项目
       </el-button>

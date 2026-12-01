@@ -10,11 +10,12 @@ import { AiScoreController } from './ai-score.controller';
 import { AiScoreQueue } from './ai-score.queue';
 import { AiScoreService } from './ai-score.service';
 import { AiScoreWorker } from './ai-score.worker';
+import { PbcModule } from '../pbc/pbc.module';
 import { AiPbcAdminService } from './ai-pbc-admin.service';
 import { AiTaskDecomposeService } from './ai-task-decompose.service';
 
 @Module({
-  imports: [IntegrationsModule, AiModule, FilesModule],
+  imports: [IntegrationsModule, AiModule, FilesModule, PbcModule],
   controllers: [AiMgmtController, AiScoreController],
   providers: [
     AiMgmtService,

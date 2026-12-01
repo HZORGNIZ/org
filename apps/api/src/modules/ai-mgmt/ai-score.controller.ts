@@ -110,6 +110,12 @@ export class AiScoreController {
     return this.scores.publishedUser(me.id, month, periodType, period);
   }
 
+  /** 个人评估瀑布流（月/周混排，最新在上） */
+  @Get('ai-scores/me/feed')
+  meFeed(@CurrentUser() me: CurrentUserPayload) {
+    return this.scores.publishedFeed({ kind: 'user', id: me.id });
+  }
+
   @Get('ai-scores/projects/:id')
   project(
     @Param('id') id: string,
@@ -120,6 +126,11 @@ export class AiScoreController {
     return this.scores.publishedProject(id, month, periodType, period);
   }
 
+  @Get('ai-scores/projects/:id/feed')
+  projectFeed(@Param('id') id: string) {
+    return this.scores.publishedFeed({ kind: 'project', id });
+  }
+
   @Get('ai-scores/departments/:id')
   department(
     @Param('id') id: string,
@@ -128,5 +139,10 @@ export class AiScoreController {
     @Query('period') period?: string,
   ) {
     return this.scores.publishedDept(id, month, periodType, period);
+  }
+
+  @Get('ai-scores/departments/:id/feed')
+  departmentFeed(@Param('id') id: string) {
+    return this.scores.publishedFeed({ kind: 'department', id });
   }
 }
