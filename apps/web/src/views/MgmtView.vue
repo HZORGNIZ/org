@@ -11,29 +11,69 @@
     <div class="page-card att-card">
       <div class="att-toolbar">
         <div class="att-left">
-          <el-button-group>
-            <el-button :disabled="loading" @click="shiftMonth(-1)">上月</el-button>
-            <el-button :disabled="loading || isCurrentMonth" @click="shiftMonth(1)">下月</el-button>
-          </el-button-group>
-          <el-date-picker
-            v-model="month"
-            type="month"
-            value-format="YYYY-MM"
-            :clearable="false"
-            :disabled="loading"
-            placeholder="选择月份"
-            class="att-month"
-            @change="load"
-          />
-          <el-button :disabled="loading || isCurrentMonth" @click="goThisMonth">本月</el-button>
+          <template v-if="tab === 'project' && view === 'week'">
+            <el-button-group>
+              <el-button :disabled="loading" @click="shiftWeek(-1)">上周</el-button>
+              <el-button :disabled="loading || isCurrentWeek" @click="shiftWeek(1)">下周</el-button>
+            </el-button-group>
+            <el-date-picker
+              v-model="weekAnchor"
+              type="date"
+              value-format="YYYY-MM-DD"
+              :clearable="false"
+              :disabled="loading"
+              placeholder="选择周内日期"
+              class="att-month"
+              @change="onWeekAnchorChange"
+            />
+            <el-button :disabled="loading || isCurrentWeek" @click="goThisWeek">本周</el-button>
+            <el-date-picker
+              v-model="month"
+              type="month"
+              value-format="YYYY-MM"
+              :clearable="false"
+              :disabled="loading"
+              placeholder="简报月份"
+              class="att-month"
+              @change="load"
+            />
+          </template>
+          <template v-else>
+            <el-button-group>
+              <el-button :disabled="loading" @click="shiftMonth(-1)">上月</el-button>
+              <el-button :disabled="loading || isCurrentMonth" @click="shiftMonth(1)">下月</el-button>
+            </el-button-group>
+            <el-date-picker
+              v-model="month"
+              type="month"
+              value-format="YYYY-MM"
+              :clearable="false"
+              :disabled="loading"
+              placeholder="选择月份"
+              class="att-month"
+              @change="load"
+            />
+            <el-button :disabled="loading || isCurrentMonth" @click="goThisMonth">本月</el-button>
+          </template>
         </div>
         <div class="att-right">
-          <el-radio-group v-model="view" size="small">
+          <el-radio-group v-model="view" size="small" @change="onViewChange">
             <el-radio-button value="calendar">月历</el-radio-button>
             <el-radio-button value="list">列表</el-radio-button>
             <el-radio-button value="timeline">时间轴</el-radio-button>
+            <el-radio-button v-if="tab === 'project'" value="week">周视图</el-radio-button>
           </el-radio-group>
         </div>
+      </div>
+
+      <!-- 项目到岗 · 可群发简报 -->
+      <div v-if="tab === 'project' && projectBrief" class="brief-box">
+        <div class="brief-head">
+          <b>项目到岗简报</b>
+          <span class="muted">规则汇总 · 可复制后群发</span>
+          <el-button size="small" type="primary" plain @click="copyBrief">复制全文</el-button>
+        </div>
+        <pre class="brief-text">{{ projectBrief }}</pre>
       </div>
 
       <div class="att-summary muted">
@@ -188,7 +228,58 @@
 
         <!-- 部门 / 项目 · 月历等 -->
         <template v-else>
-          <div v-if="view === 'calendar'" class="cal">
+          <!-- 项目 · 周视图全量矩阵 -->
+          <div v-if="tab === 'project' && view === 'week'" class="week-wrap">
+            <div class="att-summary muted" style="margin-top: 0">
+              <template v-if="projectWeek">
+                {{ projectWeek.label }} · {{ projectWeek.start }}～{{ projectWeek.end }} · 有到岗项目
+                <b>{{ projectWeek.projectHits }}</b> · 人次
+                <b>{{ projectWeek.personVisits }}</b> · 工时
+                <b>{{ projectWeek.hours }}</b>
+                <span class="att-hint">全量未归档项目按部门分组；格内为人次</span>
+              </template>
+              <template v-else>加载中…</template>
+            </div>
+            <div v-for="group in projectWeekGroups" :key="group.dept" class="week-group">
+              <div class="week-group-title">{{ group.dept }}（{{ group.rows.length }}）</div>
+              <el-table :data="group.rows" size="small" border class="week-table" empty-text="无项目">
+                <el-table-column label="项目" min-width="160" fixed>
+                  <template #default="{ row }">
+                    <span :class="{ 'zero-row': row.monthPersonVisits === 0 }">{{ row.name }}</span>
+                    <el-tag v-if="row.monthPersonVisits === 0" size="small" type="info" effect="plain" class="zero-tag">本月0</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  v-for="(date, idx) in projectWeek?.dates || []"
+                  :key="date"
+                  :label="WEEKDAYS[idx]"
+                  width="72"
+                  align="center"
+                >
+                  <template #header>
+                    <div>{{ WEEKDAYS[idx] }}</div>
+                    <div class="muted week-date-h">{{ date.slice(5) }}</div>
+                  </template>
+                  <template #default="{ row }">
+                    <button
+                      v-if="row.weekDays?.[date]?.count"
+                      type="button"
+                      class="week-cell-btn"
+                      @click="openProjectWeekCell(row, date)"
+                    >
+                      {{ row.weekDays[date].count }}人
+                    </button>
+                    <span v-else class="muted">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="本周" width="64" align="center" prop="weekPersonVisits" />
+                <el-table-column label="本月" width="64" align="center" prop="monthPersonVisits" />
+              </el-table>
+            </div>
+            <div v-if="!projectWeekGroups.length" class="muted empty">暂无未归档项目</div>
+          </div>
+
+          <div v-else-if="view === 'calendar'" class="cal">
             <div v-for="w in WEEKDAYS" :key="'eh-' + w" class="cal-head muted">{{ w }}</div>
             <div
               v-for="(cell, i) in entityCalendarCells"
@@ -356,6 +447,30 @@
         </div>
       </template>
     </el-drawer>
+
+    <!-- 周视图单格明细 -->
+    <el-drawer
+      v-model="weekCellVisible"
+      :title="weekCellTitle"
+      size="min(480px, 96vw)"
+    >
+      <template v-if="weekCellPeople">
+        <div class="day-meta muted">{{ weekCellPeople.length }} 人</div>
+        <el-table :data="weekCellPeople" size="small" empty-text="无人到岗">
+          <el-table-column label="姓名" min-width="100">
+            <template #default="{ row }">
+              <a class="name-link" @click="$router.push('/members/' + row.id)">{{ row.name }}</a>
+            </template>
+          </el-table-column>
+          <el-table-column label="部门" min-width="120">
+            <template #default="{ row }">{{ row.departmentName || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="工时" width="80">
+            <template #default="{ row }">{{ row.hours }} h</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -383,6 +498,19 @@ type EntityBucket = {
   people: Person[];
 };
 type EntityDay = { date: string; count: number; totalHours: number; entities: EntityBucket[] };
+type ProjectWeekDay = { count: number; totalHours: number; people: Person[] } | null;
+type ProjectRow = {
+  id: string;
+  name: string;
+  departmentNames: string[];
+  primaryDepartmentName: string;
+  monthPersonVisits: number;
+  monthActiveDays: number;
+  monthHours: number;
+  weekPersonVisits: number;
+  weekHours: number;
+  weekDays: Record<string, ProjectWeekDay>;
+};
 type EntityPayload = {
   month: string;
   today: string;
@@ -392,29 +520,73 @@ type EntityPayload = {
   monthHours: number;
   entities: { id: string; name: string }[];
   days: EntityDay[];
+  week?: {
+    start: string;
+    end: string;
+    dates: string[];
+    label: string;
+    projectHits: number;
+    personVisits: number;
+    hours: number;
+  };
+  projects?: ProjectRow[];
+  departments?: string[];
+  zeroAttendanceProjects?: { id: string; name: string; departmentNames: string[] }[];
+  brief?: { text: string; stats: Record<string, number> };
 };
 
 type TabName = 'attendance' | 'department' | 'project';
+type ViewName = 'calendar' | 'list' | 'timeline' | 'week';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
 const tab = ref<TabName>('attendance');
-const view = ref<'calendar' | 'list' | 'timeline'>('calendar');
+const view = ref<ViewName>('calendar');
 const month = ref(thisMonth());
+const weekAnchor = ref(todayStr());
 const personData = ref<PersonPayload | null>(null);
 const entityData = ref<EntityPayload | null>(null);
 const loading = ref(false);
 const selectedDate = ref('');
 const personDayVisible = ref(false);
 const entityDayVisible = ref(false);
+const weekCellVisible = ref(false);
+const weekCellTitle = ref('到岗明细');
+const weekCellPeople = ref<Person[] | null>(null);
 
 function thisMonth() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function mondayOf(dateStr: string) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dow = (new Date(y, m - 1, d).getDay() + 6) % 7;
+  const dt = new Date(y, m - 1, d - dow);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
 
 const isCurrentMonth = computed(() => month.value === thisMonth());
+const isCurrentWeek = computed(() => mondayOf(weekAnchor.value) === mondayOf(todayStr()));
 const entityNoun = computed(() => (tab.value === 'department' ? '部门' : '项目'));
+const projectBrief = computed(() => (tab.value === 'project' ? entityData.value?.brief?.text || '' : ''));
+const projectWeek = computed(() => (tab.value === 'project' ? entityData.value?.week || null : null));
+const projectWeekGroups = computed(() => {
+  const rows = entityData.value?.projects || [];
+  const map = new Map<string, ProjectRow[]>();
+  for (const r of rows) {
+    const dept = r.primaryDepartmentName || '未关联部门';
+    const list = map.get(dept) || [];
+    list.push(r);
+    map.set(dept, list);
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0], 'zh'))
+    .map(([dept, list]) => ({ dept, rows: list }));
+});
 
 const personActiveDays = computed(() => (personData.value?.days || []).filter((d) => d.count > 0));
 const entityActiveDays = computed(() => (entityData.value?.days || []).filter((d) => d.count > 0));
@@ -477,6 +649,14 @@ function openEntityDay(day: EntityDay) {
   entityDayVisible.value = true;
 }
 
+function openProjectWeekCell(row: ProjectRow, date: string) {
+  const cell = row.weekDays?.[date];
+  if (!cell?.people?.length) return;
+  weekCellTitle.value = `${date} · ${row.name}`;
+  weekCellPeople.value = cell.people;
+  weekCellVisible.value = true;
+}
+
 function shiftMonth(delta: number) {
   const [y, m] = month.value.split('-').map(Number);
   const dt = new Date(y, m - 1 + delta, 1);
@@ -489,11 +669,51 @@ function goThisMonth() {
   load();
 }
 
+function shiftWeek(delta: number) {
+  const [y, m, d] = weekAnchor.value.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + delta * 7);
+  weekAnchor.value = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  month.value = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+  load();
+}
+
+function goThisWeek() {
+  weekAnchor.value = todayStr();
+  month.value = thisMonth();
+  load();
+}
+
+function onWeekAnchorChange() {
+  const [y, m] = weekAnchor.value.split('-');
+  month.value = `${y}-${m}`;
+  load();
+}
+
+function onViewChange() {
+  if (view.value === 'week' && tab.value === 'project') {
+    weekAnchor.value = todayStr();
+  }
+  load();
+}
+
 function onTabChange() {
   selectedDate.value = '';
   personDayVisible.value = false;
   entityDayVisible.value = false;
+  weekCellVisible.value = false;
+  if (tab.value !== 'project' && view.value === 'week') view.value = 'calendar';
   load();
+}
+
+async function copyBrief() {
+  const text = projectBrief.value;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success('简报已复制');
+  } catch {
+    ElMessage.error('复制失败，请手动选择文本');
+  }
 }
 
 async function load() {
@@ -506,7 +726,7 @@ async function load() {
       entityData.value = await mgmtApi.attendanceByDepartment(month.value);
       personData.value = null;
     } else {
-      entityData.value = await mgmtApi.attendanceByProject(month.value);
+      entityData.value = await mgmtApi.attendanceByProject(month.value, weekAnchor.value);
       personData.value = null;
     }
   } catch {
@@ -730,5 +950,63 @@ onMounted(load);
 }
 .name-link:hover {
   text-decoration: underline;
+}
+.brief-box {
+  margin: 0 0 14px;
+  border: 1px solid #e8eef6;
+  border-radius: 10px;
+  background: #f7faff;
+  padding: 12px 14px;
+}
+.brief-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.brief-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #303133;
+  max-height: 220px;
+  overflow: auto;
+}
+.week-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.week-group-title {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 6px;
+  color: #1b4fa8;
+}
+.week-date-h {
+  font-size: 11px;
+  font-weight: 400;
+}
+.week-cell-btn {
+  border: 0;
+  background: #eef4ff;
+  color: #1b4fa8;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.week-cell-btn:hover {
+  background: #dce8ff;
+}
+.zero-row {
+  color: #909399;
+}
+.zero-tag {
+  margin-left: 6px;
 }
 </style>

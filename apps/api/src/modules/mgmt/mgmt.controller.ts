@@ -23,9 +23,9 @@ export class MgmtController {
     return this.mgmt.attendanceByDepartment(month);
   }
 
-  /** 项目到岗：GET /mgmt/attendance/by-project?month=YYYY-MM */
+  /** 项目到岗：GET /mgmt/attendance/by-project?month=YYYY-MM&week=YYYY-MM-DD */
   @Get('attendance/by-project')
-  attendanceByProject(@Query('month') month?: string) {
-    return this.mgmt.attendanceByProject(month);
+  attendanceByProject(@Query('month') month?: string, @Query('week') week?: string) {
+    return this.mgmt.attendanceByProject(month, week);
   }
 }

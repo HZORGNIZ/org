@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ReportStatus, ReportType } from '@prisma/client';
-import { CN_OFFSET_MS, fmtBeijingDate } from '../../common/beijing-time';
+import { CN_OFFSET_MS, fmtBeijingDate, isoWeekOf } from '../../common/beijing-time';
 import { PrismaService } from '../../common/prisma.service';
 
 type AttendancePerson = { id: string; name: string; hours: number; departmentName: string | null };
@@ -198,14 +198,80 @@ export class MgmtService {
     return this.finishEntityMonth({ y, m, label, byDate, entityMeta, unassignedId: UNASSIGNED_DEPT.id });
   }
 
+  /** 解析 week=YYYY-MM-DD（该周任意一天）→ 周一至周日；缺省取北京今天所在周 */
+  private resolveWeek(week?: string): {
+    start: string;
+    end: string;
+    dates: string[];
+    label: string;
+    gte: Date;
+    lt: Date;
+  } {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    let y: number;
+    let mo: number;
+    let d: number;
+    const raw = String(week || '').trim();
+    if (raw) {
+      const hit = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+      if (!hit) throw new BadRequestException('week 须为 YYYY-MM-DD');
+      y = Number(hit[1]);
+      mo = Number(hit[2]);
+      d = Number(hit[3]);
+      if (mo < 1 || mo > 12 || d < 1 || d > 31) throw new BadRequestException('week 日期非法');
+    } else {
+      const bj = new Date(Date.now() + CN_OFFSET_MS);
+      y = bj.getUTCFullYear();
+      mo = bj.getUTCMonth() + 1;
+      d = bj.getUTCDate();
+    }
+    const dow = (new Date(Date.UTC(y, mo - 1, d)).getUTCDay() + 6) % 7; // 0=周一
+    const mondayUtc = Date.UTC(y, mo - 1, d) - dow * 86400000;
+    const dates: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const t = new Date(mondayUtc + i * 86400000);
+      dates.push(`${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`);
+    }
+    const gte = new Date(mondayUtc - CN_OFFSET_MS);
+    const lt = new Date(mondayUtc + 7 * 86400000 - CN_OFFSET_MS);
+    const mondayAbs = new Date(mondayUtc - CN_OFFSET_MS);
+    return {
+      start: dates[0],
+      end: dates[6],
+      dates,
+      label: isoWeekOf(mondayAbs),
+      gte,
+      lt,
+    };
+  }
+
   /**
    * 项目到岗：同一日报口径。
-   * 跨项目归属：按 ProjectMember.createdAt 切段——加入新项目日起（含当天）记新项目，之前仍记旧项目。
-   * 当日无任何成员记录 →「未归属项目」。
+   * - 跨项目归属：按 ProjectMember.createdAt 切段
+   * - 返回全量未归档项目 + 周矩阵 + 规则简报（可群发底稿）
+   * - 已归档 / 软删项目不进入矩阵与简报
    */
-  async attendanceByProject(month?: string) {
-    const { y, m, label, gte, lt } = this.resolveMonth(month);
-    const reports = await this.loadMonthReports(gte, lt);
+  async attendanceByProject(month?: string, week?: string) {
+    const { y, m, label, gte: monthGte, lt: monthLt } = this.resolveMonth(month);
+    const weekInfo = this.resolveWeek(week);
+    const rangeGte = weekInfo.gte < monthGte ? weekInfo.gte : monthGte;
+    const rangeLt = weekInfo.lt > monthLt ? weekInfo.lt : monthLt;
+    const reports = await this.loadMonthReports(rangeGte, rangeLt);
+
+    const catalog = await this.prisma.project.findMany({
+      where: { archived: false, deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        departments: {
+          select: { department: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+      orderBy: { name: 'asc' },
+      take: 2000,
+    });
+    const catalogIds = new Set(catalog.map((p) => p.id));
 
     const ownerIds = [...new Set(reports.map((r) => r.ownerId).filter((id): id is string => !!id))];
     const memberships =
@@ -217,25 +283,26 @@ export class MgmtService {
               userId: true,
               projectId: true,
               createdAt: true,
-              project: { select: { id: true, name: true } },
+              project: { select: { id: true, name: true, archived: true, deletedAt: true } },
             },
             orderBy: [{ createdAt: 'asc' }, { projectId: 'asc' }],
           });
 
-    type Seg = { projectId: string; projectName: string; joinDate: string };
+    type Seg = { projectId: string; projectName: string; joinDate: string; active: boolean };
     const segsByUser = new Map<string, Seg[]>();
     for (const row of memberships) {
       const joinDate = fmtBeijingDate(row.createdAt);
+      const active = !row.project.archived && !row.project.deletedAt;
       const list = segsByUser.get(row.userId) || [];
       list.push({
         projectId: row.project.id,
         projectName: row.project.name,
         joinDate,
+        active,
       });
       segsByUser.set(row.userId, list);
     }
 
-    /** 日报日 D：取 joinDate <= D 的最后一条（最新加入且已生效） */
     const resolveProject = (userId: string, date: string): { id: string; name: string } => {
       const segs = segsByUser.get(userId) || [];
       let hit: Seg | null = null;
@@ -244,6 +311,7 @@ export class MgmtService {
         else break;
       }
       if (!hit) return UNASSIGNED_PROJ;
+      // 切段命中已归档项目：仍记到该项目 id，但矩阵/简报会过滤；日历桶可保留名称
       return { id: hit.projectId, name: hit.projectName };
     };
 
@@ -253,7 +321,6 @@ export class MgmtService {
       people: Map<string, EntityPerson>;
     };
     const byDate = new Map<string, Map<string, Inner>>();
-    const entityMeta = new Map<string, { id: string; name: string }>();
 
     for (const r of reports) {
       if (!r.ownerId || !r.owner) continue;
@@ -262,8 +329,6 @@ export class MgmtService {
       if (hours <= 0) continue;
 
       const proj = resolveProject(r.ownerId, date);
-      entityMeta.set(proj.id, proj);
-
       let dayMap = byDate.get(date);
       if (!dayMap) {
         dayMap = new Map();
@@ -287,7 +352,189 @@ export class MgmtService {
       }
     }
 
-    return this.finishEntityMonth({ y, m, label, byDate, entityMeta, unassignedId: UNASSIGNED_PROJ.id });
+    // ---- 月历兼容：仅本月、且过滤归档项目后的实体日聚合 ----
+    const entityMeta = new Map<string, { id: string; name: string }>();
+    const monthByDate = new Map<string, Map<string, Inner>>();
+    for (let d = 1; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) {
+      const date = `${label}-${String(d).padStart(2, '0')}`;
+      const src = byDate.get(date);
+      if (!src) continue;
+      const filtered = new Map<string, Inner>();
+      for (const [pid, bucket] of src) {
+        if (pid === UNASSIGNED_PROJ.id || catalogIds.has(pid)) {
+          filtered.set(pid, bucket);
+          entityMeta.set(pid, { id: bucket.id, name: bucket.name });
+        }
+      }
+      if (filtered.size) monthByDate.set(date, filtered);
+    }
+    const monthPayload = this.finishEntityMonth({
+      y,
+      m,
+      label,
+      byDate: monthByDate,
+      entityMeta,
+      unassignedId: UNASSIGNED_PROJ.id,
+    });
+
+    // ---- 全量项目矩阵 + 月/周统计 ----
+    type DayCell = { count: number; totalHours: number; people: EntityPerson[] } | null;
+    const projects = catalog.map((p) => {
+      const departmentNames = p.departments.map((x) => x.department.name).filter(Boolean);
+      const primaryDepartmentName = departmentNames[0] || '未关联部门';
+      let monthPersonVisits = 0;
+      let monthHours = 0;
+      const activeDaySet = new Set<string>();
+      const weekDays: Record<string, DayCell> = {};
+      let weekPersonVisits = 0;
+      let weekHours = 0;
+
+      for (let d = 1; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) {
+        const date = `${label}-${String(d).padStart(2, '0')}`;
+        const bucket = byDate.get(date)?.get(p.id);
+        if (!bucket || !bucket.people.size) continue;
+        const people = [...bucket.people.values()];
+        const th = Math.round(people.reduce((s, x) => s + x.hours, 0) * 10) / 10;
+        monthPersonVisits += people.length;
+        monthHours += th;
+        activeDaySet.add(date);
+      }
+
+      for (const date of weekInfo.dates) {
+        const bucket = byDate.get(date)?.get(p.id);
+        if (!bucket || !bucket.people.size) {
+          weekDays[date] = null;
+          continue;
+        }
+        const people = [...bucket.people.values()].sort(
+          (a, b) => b.hours - a.hours || a.name.localeCompare(b.name, 'zh'),
+        );
+        const totalHours = Math.round(people.reduce((s, x) => s + x.hours, 0) * 10) / 10;
+        weekDays[date] = { count: people.length, totalHours, people };
+        weekPersonVisits += people.length;
+        weekHours += totalHours;
+      }
+
+      return {
+        id: p.id,
+        name: p.name,
+        departmentNames,
+        primaryDepartmentName,
+        monthPersonVisits,
+        monthActiveDays: activeDaySet.size,
+        monthHours: Math.round(monthHours * 10) / 10,
+        weekPersonVisits,
+        weekHours: Math.round(weekHours * 10) / 10,
+        weekDays,
+      };
+    });
+
+    projects.sort((a, b) => {
+      const da = a.primaryDepartmentName.localeCompare(b.primaryDepartmentName, 'zh');
+      if (da) return da;
+      return b.monthPersonVisits - a.monthPersonVisits || a.name.localeCompare(b.name, 'zh');
+    });
+
+    const zeroAttendanceProjects = projects
+      .filter((p) => p.monthPersonVisits === 0)
+      .map((p) => ({ id: p.id, name: p.name, departmentNames: p.departmentNames }));
+
+    const withAttendance = projects.filter((p) => p.monthPersonVisits > 0);
+    const top = [...withAttendance]
+      .sort((a, b) => b.monthPersonVisits - a.monthPersonVisits || b.monthHours - a.monthHours)
+      .slice(0, 5);
+
+    let weekProjectHits = 0;
+    let weekPersonVisits = 0;
+    let weekHours = 0;
+    for (const p of projects) {
+      if (p.weekPersonVisits > 0) weekProjectHits += 1;
+      weekPersonVisits += p.weekPersonVisits;
+      weekHours += p.weekHours;
+    }
+
+    const zeroNames = zeroAttendanceProjects.map((p) => p.name);
+    const zeroListText =
+      zeroNames.length === 0
+        ? '无'
+        : zeroNames.length <= 12
+          ? zeroNames.join('、')
+          : `${zeroNames.slice(0, 10).join('、')} 等共 ${zeroNames.length} 个`;
+
+    const zeroRatio = projects.length ? Math.round((zeroAttendanceProjects.length / projects.length) * 100) : 0;
+    let observation = '本月在册项目到岗分布较均衡，可继续按周视图跟踪波动。';
+    if (projects.length === 0) {
+      observation = '当前无未归档在册项目。';
+    } else if (zeroAttendanceProjects.length === 0) {
+      observation = '本月全部在册项目均有到岗记录，整体推进面较完整。';
+    } else if (zeroRatio >= 40) {
+      observation = `本月约 ${zeroRatio}% 在册项目尚无到岗记录，建议对照零到岗名单核对是否仍在推进或需调整排期。`;
+    } else if (top.length) {
+      observation = `到岗集中在「${top
+        .slice(0, 3)
+        .map((t) => t.name)
+        .join('、')}」等项目；另有 ${zeroAttendanceProjects.length} 个项目本月零到岗，可一并关注。`;
+    }
+
+    const briefLines = [
+      `【项目到岗简报 · ${label}】`,
+      '统计口径：已发布日报且工时>0；一人一日只记一个项目（按加入时间切段）；不含已归档项目。',
+      '',
+      '一、本月概况',
+      `· 在册项目 ${projects.length} 个（未归档）`,
+      `· 有到岗项目 ${withAttendance.length} 个 · 零到岗项目 ${zeroAttendanceProjects.length} 个`,
+      `· 到岗人次 ${monthPayload.monthCount} · 合计工时 ${monthPayload.monthHours} 小时 · 有工时天数 ${monthPayload.days.filter((d) => d.count > 0).length} 天`,
+      '',
+      '二、到岗较多（Top5，按人次）',
+      ...(top.length
+        ? top.map(
+            (t, i) =>
+              `${i + 1}. ${t.name} · 人次 ${t.monthPersonVisits} · 工时 ${t.monthHours}h · 活跃 ${t.monthActiveDays} 天`,
+          )
+        : ['（本月暂无项目到岗）']),
+      '',
+      `三、本月零到岗项目（${zeroAttendanceProjects.length} 个）`,
+      `· ${zeroListText}`,
+      '',
+      `四、本周快照（${weekInfo.start.slice(5)}～${weekInfo.end.slice(5)} · ${weekInfo.label}）`,
+      `· 本周有到岗项目 ${weekProjectHits} 个 · 人次 ${weekPersonVisits} · 工时 ${Math.round(weekHours * 10) / 10}`,
+      '',
+      '五、一句话观察',
+      `· ${observation}`,
+    ];
+
+    const departments = [...new Set(projects.map((p) => p.primaryDepartmentName))].sort((a, b) =>
+      a.localeCompare(b, 'zh'),
+    );
+
+    return {
+      ...monthPayload,
+      week: {
+        start: weekInfo.start,
+        end: weekInfo.end,
+        dates: weekInfo.dates,
+        label: weekInfo.label,
+        projectHits: weekProjectHits,
+        personVisits: weekPersonVisits,
+        hours: Math.round(weekHours * 10) / 10,
+      },
+      projects,
+      departments,
+      zeroAttendanceProjects,
+      brief: {
+        text: briefLines.join('\n'),
+        stats: {
+          projectTotal: projects.length,
+          withAttendance: withAttendance.length,
+          zero: zeroAttendanceProjects.length,
+          monthCount: monthPayload.monthCount,
+          monthHours: monthPayload.monthHours,
+          weekProjectHits,
+          weekPersonVisits,
+          weekHours: Math.round(weekHours * 10) / 10,
+        },
+      },
+    };
   }
 
   private finishEntityMonth(args: {

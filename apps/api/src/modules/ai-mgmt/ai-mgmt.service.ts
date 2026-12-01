@@ -6,7 +6,6 @@ import { AiLogSenderService } from '../integrations/ai-log-sender.service';
 import { DailyDigestQueue } from '../integrations/daily-digest.queue';
 import { DailyDigestService } from '../integrations/daily-digest.service';
 import { DailyGroupSummaryService } from '../integrations/daily-group-summary.service';
-import { DingtalkDmService } from '../integrations/dingtalk-dm.service';
 import { DingtalkFetchService } from '../integrations/dingtalk-fetch.service';
 import { ReportReminderQueue } from '../integrations/report-reminder.queue';
 import { ReportReminderService } from '../integrations/report-reminder.service';
@@ -52,7 +51,6 @@ export class AiMgmtService {
     private reportReminder: ReportReminderService,
     private reportReminderQueue: ReportReminderQueue,
     private fetch: DingtalkFetchService,
-    private dm: DingtalkDmService,
   ) {}
 
   private assertTime(t?: string, label = '时间') {
@@ -428,26 +426,11 @@ export class AiMgmtService {
     return { conversationId: r.conversationId, name: r.name };
   }
 
-  /**
-   * 连通性探测：向群发一条短测试消息，确认 dws 能发到该群。
-   * 成功才允许前端点保存。
-   */
-  async probeGroup(conversationId: string, displayName?: string) {
-    const cid = String(conversationId || '').trim();
-    if (!cid) throw new BadRequestException('请先验证并关联钉钉群');
-    const label = String(displayName || '').trim() || cid;
-    const content = `【红蛛】AI 提醒群连通性测试（${label}）· 收到本条说明关联可用`;
-    const r = await this.dm.sendGroup(cid, content);
-    if (!r.ok) throw new BadRequestException(r.error || '向该群发测试消息失败，请确认 dws 账号已在群内');
-    return { ok: true, conversationId: cid };
-  }
-
   async createGroup(data: {
     conversationId?: string;
     groupName?: string;
     alias: string;
     note?: string;
-    probed?: boolean;
   }) {
     const alias = String(data.alias || '').trim();
     if (!alias) throw new BadRequestException('别名必填');
@@ -459,9 +442,6 @@ export class AiMgmtService {
     // 必须先完成「验证并关联」拿到 conversationId；不再在保存时暗中 resolve
     if (!conversationId) {
       throw new BadRequestException('请先验证并关联钉钉群');
-    }
-    if (data.probed !== true) {
-      throw new BadRequestException('请先测试群连通性，确认可发消息后再保存');
     }
     if (!displayName) displayName = conversationId;
 

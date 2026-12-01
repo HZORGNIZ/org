@@ -1317,9 +1317,13 @@ export const mgmtApi = {
   /** 部门到岗：按当前所属部门聚合 */
   attendanceByDepartment: (month?: string) =>
     api.get<any>('/mgmt/attendance/by-department', month ? { month } : undefined),
-  /** 项目到岗：按加入项目时间切段归属 */
-  attendanceByProject: (month?: string) =>
-    api.get<any>('/mgmt/attendance/by-project', month ? { month } : undefined),
+  /** 项目到岗：按加入项目时间切段；可传 week=YYYY-MM-DD 拉全量周矩阵+简报 */
+  attendanceByProject: (month?: string, week?: string) => {
+    const q: Record<string, string> = {};
+    if (month) q.month = month;
+    if (week) q.week = week;
+    return api.get<any>('/mgmt/attendance/by-project', Object.keys(q).length ? q : undefined);
+  },
 };
 
 // ---------- AI 管理（管理员） ----------
@@ -1330,16 +1334,8 @@ export const aiMgmtApi = {
   groups: () => api.get<any>('/ai-mgmt/groups'),
   /** 按群名验证钉钉群（唯一命中才返回 conversationId） */
   resolveGroup: (name: string) => api.post<{ conversationId: string; name: string }>('/ai-mgmt/groups/resolve', { name }),
-  /** 向已关联群发测试消息，确认能调通 */
-  probeGroup: (data: { conversationId: string; displayName?: string }) =>
-    api.post<{ ok: boolean; conversationId: string }>('/ai-mgmt/groups/probe', data),
-  createGroup: (data: {
-    groupName?: string;
-    conversationId?: string;
-    alias: string;
-    note?: string;
-    probed?: boolean;
-  }) => api.post<any>('/ai-mgmt/groups', data),
+  createGroup: (data: { groupName?: string; conversationId?: string; alias: string; note?: string }) =>
+    api.post<any>('/ai-mgmt/groups', data),
   updateGroup: (id: string, data: { alias?: string; note?: string | null; displayName?: string }) =>
     api.patch<any>(`/ai-mgmt/groups/${id}`, data),
   upsertAlias: (data: { conversationId: string; alias: string; displayName?: string }) =>
