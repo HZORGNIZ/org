@@ -76,6 +76,7 @@ export class MgmtService {
         ownerId: true,
         hours: true,
         periodStart: true,
+        projectId: true, // 日报归属项目（AI/人工）；项目到岗优先用此字段
         owner: {
           select: {
             id: true,
@@ -253,10 +254,12 @@ export class MgmtService {
   }
 
   /**
-   * 项目到岗：同一日报口径。
-   * - 跨项目归属：按 ProjectMember.createdAt 切段
-   * - 返回全量未归档项目 + 周矩阵 + 规则简报（可群发底稿）
-   * - 已归档 / 软删项目不进入矩阵与简报
+   * 项目到岗：已发布日报且工时>0。
+   * 归属优先级（与日报看板/工时榜对齐，修复「填了却不在项目周视图」）：
+   * 1) 日报自身 projectId（AI/人工归属）
+   * 2) 否则：该日已加入的全部在册项目名册（含负责人，即使未写入 ProjectMember）
+   * 3) 仍无：记入「未归属项目」
+   * 一人多项目时，各项目周格都会看到该人当日工时（与项目日报看板同口径）。
    */
   async attendanceByProject(month?: string, week?: string) {
     const { y, m, label, gte: monthGte, lt: monthLt } = this.resolveMonth(month);
@@ -270,6 +273,8 @@ export class MgmtService {
       select: {
         id: true,
         name: true,
+        ownerId: true,
+        createdAt: true,
         departments: {
           select: { department: { select: { id: true, name: true } } },
           orderBy: { createdAt: 'asc' },
@@ -279,6 +284,7 @@ export class MgmtService {
       take: 2000,
     });
     const catalogIds = new Set(catalog.map((p) => p.id));
+    const catalogName = new Map(catalog.map((p) => [p.id, p.name]));
 
     const ownerIds = [...new Set(reports.map((r) => r.ownerId).filter((id): id is string => !!id))];
     const memberships =
@@ -297,29 +303,50 @@ export class MgmtService {
 
     type Seg = { projectId: string; projectName: string; joinDate: string; active: boolean };
     const segsByUser = new Map<string, Seg[]>();
+    const pushSeg = (userId: string, seg: Seg) => {
+      const list = segsByUser.get(userId) || [];
+      if (list.some((s) => s.projectId === seg.projectId)) return;
+      list.push(seg);
+      list.sort((a, b) => a.joinDate.localeCompare(b.joinDate) || a.projectId.localeCompare(b.projectId));
+      segsByUser.set(userId, list);
+    };
     for (const row of memberships) {
-      const joinDate = fmtBeijingDate(row.createdAt);
-      const active = !row.project.archived && !row.project.deletedAt;
-      const list = segsByUser.get(row.userId) || [];
-      list.push({
+      pushSeg(row.userId, {
         projectId: row.project.id,
         projectName: row.project.name,
-        joinDate,
-        active,
+        joinDate: fmtBeijingDate(row.createdAt),
+        active: !row.project.archived && !row.project.deletedAt,
       });
-      segsByUser.set(row.userId, list);
+    }
+    // 负责人常未写入 ProjectMember：补进名册，避免负责人有日报却进不了项目周视图
+    for (const p of catalog) {
+      if (!p.ownerId || !ownerIds.includes(p.ownerId)) continue;
+      pushSeg(p.ownerId, {
+        projectId: p.id,
+        projectName: p.name,
+        joinDate: fmtBeijingDate(p.createdAt),
+        active: true,
+      });
     }
 
-    const resolveProject = (userId: string, date: string): { id: string; name: string } => {
-      const segs = segsByUser.get(userId) || [];
-      let hit: Seg | null = null;
-      for (const s of segs) {
-        if (s.joinDate <= date) hit = s;
-        else break;
+    /** 一篇日报落到哪些项目（可多个） */
+    const resolveProjects = (
+      userId: string,
+      date: string,
+      reportProjectId: string | null | undefined,
+    ): { id: string; name: string }[] => {
+      const rid = (reportProjectId || '').trim();
+      if (rid) {
+        const named = catalogName.get(rid);
+        if (named) return [{ id: rid, name: named }];
+        const fromSeg = (segsByUser.get(userId) || []).find((s) => s.projectId === rid);
+        if (fromSeg) return [{ id: fromSeg.projectId, name: fromSeg.projectName }];
       }
-      if (!hit) return UNASSIGNED_PROJ;
-      // 切段命中已归档项目：仍记到该项目 id，但矩阵/简报会过滤；日历桶可保留名称
-      return { id: hit.projectId, name: hit.projectName };
+      const segs = (segsByUser.get(userId) || []).filter((s) => s.joinDate <= date && s.active);
+      if (segs.length) return segs.map((s) => ({ id: s.projectId, name: s.projectName }));
+      const any = (segsByUser.get(userId) || []).filter((s) => s.joinDate <= date);
+      if (any.length) return any.map((s) => ({ id: s.projectId, name: s.projectName }));
+      return [UNASSIGNED_PROJ];
     };
 
     type Inner = {
@@ -329,13 +356,11 @@ export class MgmtService {
     };
     const byDate = new Map<string, Map<string, Inner>>();
 
-    for (const r of reports) {
-      if (!r.ownerId || !r.owner) continue;
-      const date = fmtBeijingDate(r.periodStart);
-      const hours = this.clampHours(r.hours);
-      if (hours <= 0) continue;
-
-      const proj = resolveProject(r.ownerId, date);
+    const addToBucket = (
+      date: string,
+      proj: { id: string; name: string },
+      person: EntityPerson,
+    ) => {
       let dayMap = byDate.get(date);
       if (!dayMap) {
         dayMap = new Map();
@@ -346,16 +371,28 @@ export class MgmtService {
         bucket = { id: proj.id, name: proj.name, people: new Map() };
         dayMap.set(proj.id, bucket);
       }
-      const prev = bucket.people.get(r.ownerId);
+      const prev = bucket.people.get(person.id);
       if (prev) {
-        prev.hours = Math.round((prev.hours + hours) * 10) / 10;
+        prev.hours = Math.round((prev.hours + person.hours) * 10) / 10;
       } else {
-        bucket.people.set(r.ownerId, {
-          id: r.owner.id,
-          name: r.owner.name,
-          hours,
-          departmentName: r.owner.department?.name ?? null,
-        });
+        bucket.people.set(person.id, { ...person });
+      }
+    };
+
+    for (const r of reports) {
+      if (!r.ownerId || !r.owner) continue;
+      const date = fmtBeijingDate(r.periodStart);
+      const hours = this.clampHours(r.hours);
+      if (hours <= 0) continue;
+
+      const person: EntityPerson = {
+        id: r.owner.id,
+        name: r.owner.name,
+        hours,
+        departmentName: r.owner.department?.name ?? null,
+      };
+      for (const proj of resolveProjects(r.ownerId, date, r.projectId)) {
+        addToBucket(date, proj, person);
       }
     }
 
@@ -485,7 +522,7 @@ export class MgmtService {
 
     const briefLines = [
       `【项目到岗简报 · ${label}】`,
-      '统计口径：已发布日报且工时>0；一人一日只记一个项目（按加入时间切段）；不含已归档项目。',
+      '统计口径：已发布日报且工时>0；优先用日报归属项目，否则按项目名册（含负责人）计到其所属各项目；不含已归档项目。',
       '',
       '一、本月概况',
       `· 在册项目 ${projects.length} 个（未归档）`,
