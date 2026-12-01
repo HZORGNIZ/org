@@ -1,7 +1,7 @@
 <template>
   <div class="page">
     <div class="page-title">
-      会议活动
+      AI会议管理
       <span v-if="myStats" class="my-score">
         我的活跃度 <b>{{ myStats.score }}</b> 分 · 出勤 {{ myStats.attended }} 次（活动 {{ myStats.activityCount }} · 会议 {{ myStats.meetingCount }}）
       </span>

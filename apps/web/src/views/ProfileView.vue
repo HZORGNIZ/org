@@ -27,7 +27,7 @@
           <span class="muted">待办 / 日报 / 周报</span>
         </button>
         <button type="button" class="plink" @click="router.push('/meetings')">
-          <span class="plink-label">会议活动</span>
+          <span class="plink-label">AI会议管理</span>
           <span class="muted">我的会议与活动</span>
         </button>
       </div>

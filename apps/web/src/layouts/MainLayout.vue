@@ -20,33 +20,33 @@
         <el-menu-item index="/projects">
           <el-icon><FolderOpened /></el-icon><span>AI项目管理</span>
         </el-menu-item>
-        <el-menu-item index="/dashboard">
-          <el-icon><DataAnalysis /></el-icon><span>数据看板</span>
-        </el-menu-item>
         <el-menu-item v-if="auth.isAdmin || auth.isDeptLeader" index="/departments">
           <el-icon><OfficeBuilding /></el-icon><span>AI部门管理</span>
-        </el-menu-item>
-        <el-menu-item index="/meetings">
-          <el-icon><ChatDotSquare /></el-icon><span>会议活动</span>
         </el-menu-item>
         <!-- 到岗预约：全员可见；开放时段由管理员/部门负责人填写，成员点「我要预约」 -->
         <el-menu-item index="/office-visits">
           <el-icon><Calendar /></el-icon><span>到岗预约</span>
         </el-menu-item>
-        <el-menu-item index="/data-center">
-          <el-icon><Notebook /></el-icon><span>AI资讯中心</span>
-        </el-menu-item>
-        <el-menu-item v-if="auth.isAdmin" index="/admin">
-          <el-icon><Setting /></el-icon><span>管理后台</span>
+        <el-menu-item index="/meetings">
+          <el-icon><ChatDotSquare /></el-icon><span>AI会议管理</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/boss">
           <el-icon><Avatar /></el-icon><span>老板AI分身</span>
         </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/ai-mgmt">
+          <el-icon><Cpu /></el-icon><span>AI管理工作台</span>
+        </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/mgmt">
           <el-icon><Finished /></el-icon><span>真人管理工作台</span>
         </el-menu-item>
-        <el-menu-item v-if="auth.isAdmin" index="/ai-mgmt">
-          <el-icon><Cpu /></el-icon><span>AI管理工作台</span>
+        <el-menu-item index="/data-center">
+          <el-icon><Notebook /></el-icon><span>AI资讯中心</span>
+        </el-menu-item>
+        <el-menu-item index="/dashboard">
+          <el-icon><DataAnalysis /></el-icon><span>数据看板</span>
+        </el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/admin">
+          <el-icon><Setting /></el-icon><span>管理后台配置</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/ai-calls">
           <el-icon><DataLine /></el-icon><span>大模型调用</span>

@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <div class="page-title">管理后台</div>
+    <div class="page-title">管理后台配置</div>
 
     <!-- 大 tab：十几个功能卡不再一页平铺，按用途分五组，点 tab 直接切到对应区块 -->
     <el-tabs v-model="tab" class="adm-tabs" @tab-change="onTabChange">
