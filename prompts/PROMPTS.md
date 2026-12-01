@@ -32,7 +32,8 @@
 | chat.detect.report | 群消息报告识别：判断单条真人发言本身就是一篇日报/周报（是则自动录入为报告） | apps/api/src/modules/integrations/chat-report-sync.service.ts（syncDailyFragments 内识别步骤） |
 | task.breakdown | （预留）任务拆解：把工作目标拆为可执行任务，当前无功能调用 | 暂无调用 |
 | pbc.tasks | PBC 任务分解：把成员整月 PBC 事项拆为多条带建议截止日的任务（管理/负责人确认后建为项目任务） | apps/api/src/modules/pbc/pbc.service.ts（decompose） |
-| project.task.decompose | 项目 AI 一键分解任务：结合排期计划 + 需求/PPT 材料，拆成可指派成员的任务列表（AI 管理确认后落库） | apps/api/src/modules/ai-mgmt/ai-task-decompose.service.ts（preview） |
+| project.task.decompose | 项目 AI 一键分解任务：结合排期计划 + 项目内容 + 成员月度 PBC，拆成可指派成员的任务列表（AI 管理确认后落库） | apps/api/src/modules/ai-mgmt/ai-task-decompose.service.ts（preview） |
+| pbc.mgmt.summary | AI 管理 PBC：月底填写/自评视图的 AI 总结（人员与文案摘要） | apps/api/src/modules/ai-mgmt/ai-pbc-admin.service.ts（aiSummary） |
 | score.user.batch | AI 评估：批量写员工短评（只依据给定分数与指标，禁止编造） | apps/api/src/modules/ai-mgmt/ai-score.service.ts |
 | score.project.report | AI 评估：项目月度短评+报告 Markdown | apps/api/src/modules/ai-mgmt/ai-score.service.ts |
 | score.dept.report | AI 评估：部门月度短评+报告 Markdown | apps/api/src/modules/ai-mgmt/ai-score.service.ts |
@@ -625,7 +626,7 @@ metrics={{metrics}}
 
 ---
 
-# 功能说明：项目 AI 一键分解任务（排期 + PPT/需求材料 → 可指派成员的任务列表；AI 管理确认后落库）
+# 功能说明：项目 AI 一键分解任务（排期 + 项目内容 + 成员月度 PBC → 可指派任务；AI 管理确认后落库）
 # 调用位置：ai-task-decompose.service.ts → preview（AI 管理 → AI 任务管理）
 # 注意：必须用 deepseek-chat，避免 reasoning 占满预算
 name: project.task.decompose
@@ -633,7 +634,7 @@ model: deepseek-chat
 temperature: 0.35
 maxTokens: 3500
 ---
-你是资深项目经理。请根据「项目排期计划 + 需求/PPT 材料 + 成员名单」，把工作拆成**可立即指派执行的任务列表**，输出**纯 JSON**：
+你是资深项目经理。请根据「项目排期/里程碑 + 项目内容 + 成员本月 PBC（个人业务承诺）」把工作拆成**可立即指派执行的任务列表**，输出**纯 JSON**：
 {
   "tasks": [
     {
@@ -643,18 +644,20 @@ maxTokens: 3500
       "assigneeName": "成员姓名（必须从成员名单中选）",
       "assigneeId": "成员 id（若名单里带了 id 请原样回填）",
       "priority": "LOW | MEDIUM | HIGH | URGENT",
-      "fromPhase": "对应的排期阶段名（可选）"
+      "fromPhase": "对应的排期阶段名（可选）",
+      "fromPbc": "对应的 PBC 事项原文摘要（可选）"
     }
   ]
 }
 
 【硬性规则】
 1. 只依据给定材料，禁止编造项目里没有的功能或人员
-2. 任务数量建议 4～12 条；覆盖主要排期阶段与 PPT/需求中的关键交付物，不要碎成过细的琐事
-3. dueDate 尽量落在对应阶段结束日或项目计划期内；格式必须 YYYY-MM-DD
-4. assigneeName / assigneeId 必须从成员名单里选；无法判断时指派给负责人
-5. 成员工作量尽量均衡，不要全部堆给一个人（除非成员只有一人）
-6. 使用简体中文；title 不超过 40 字
+2. 任务要同时覆盖：① 排期/里程碑里的关键节点（如上线、联调、验收）；② 各成员 PBC 中与本项目相关的详细事项。PBC 未填写的成员，只按其在排期中的职责分配项目任务
+3. 任务数量建议 5～14 条；合并相近事项，不要碎成过细的琐事
+4. dueDate 尽量落在对应阶段结束日或项目计划期内；格式必须 YYYY-MM-DD；评估月={{month}}
+5. assigneeName / assigneeId 必须从成员名单里选；PBC 事项原则上指派给该 PBC 所有者；无法判断时指派给负责人
+6. 成员工作量尽量均衡，不要全部堆给一个人（除非成员只有一人）
+7. 使用简体中文；title 不超过 40 字
 
 ===== 项目 =====
 名称：{{projectName}}
@@ -667,17 +670,54 @@ maxTokens: 3500
 ===== 里程碑 =====
 {{milestones}}
 
-===== 需求/附件清单 =====
+===== 项目附件清单 =====
 {{docs}}
 
-===== PPT / 方案要点 =====
-{{ppt}}
+===== 项目内容要点 =====
+{{content}}
+
+===== 成员本月 PBC（{{month}}） =====
+{{pbc}}
 
 ===== 可指派成员（姓名(id)[角色]） =====
 {{members}}
 
 ===== 额外要求 =====
 {{extraHint}}
+
+---
+
+# 功能说明：AI 管理 PBC 月末总结（填写人员 + 文案摘要；供催办文案参考）
+# 调用位置：ai-pbc-admin.service.ts → aiSummary
+name: pbc.mgmt.summary
+model: deepseek-chat
+temperature: 0.3
+maxTokens: 2000
+---
+你是组织效能助手。根据给定的 {{month}} PBC（个人业务承诺）统计与摘录，输出**纯 JSON**：
+{
+  "summary": "Markdown 总结正文（含已填人员概况、内容主题归纳、风险点；300～800 字）",
+  "filledNames": ["已填写姓名"],
+  "missingPlanNames": ["未填写姓名"],
+  "missingSelfNames": ["待自评姓名"],
+  "highlights": ["3～6 条要点短句"]
+}
+
+【规则】
+1. 只依据给定材料，禁止编造人名或事项
+2. focus={{focus}}（plan=侧重填写完成情况；self=侧重自评；both=两者兼顾）
+3. 使用简体中文；summary 用 Markdown
+
+范围：{{scope}}
+统计 JSON：{{stats}}
+未填写名单：{{missingPlan}}
+待自评名单：{{missingSelf}}
+
+===== 已填写计划摘录 =====
+{{filledPlans}}
+
+===== 已自评摘录 =====
+{{selfReviews}}
 
 ---
 

@@ -27,7 +27,8 @@
       <el-tab-pane label="AI 任务管理" name="tasks">
         <div class="page-card">
           <div class="muted tip">
-            根据项目<strong>排期计划</strong>与立项/项目里的<strong>需求文档、PPT</strong>（可再粘贴方案要点），AI 一键拆成可执行任务并指派成员。支持按项目批量、按部门、或全员范围分解；确认后自动写入各项目任务看板。
+            结合项目<strong>排期/内容</strong>与成员本月<strong>PBC（个人业务承诺）</strong>，AI 一键拆成可执行任务并指派。
+            支持按项目批量、按部门、或全员相关项目；确认后写入各项目任务看板。
           </div>
 
           <el-form label-position="top" class="td-form">
@@ -37,6 +38,10 @@
                 <el-radio-button value="department">按部门</el-radio-button>
                 <el-radio-button value="all">全员相关项目</el-radio-button>
               </el-radio-group>
+            </el-form-item>
+
+            <el-form-item label="PBC 月份">
+              <el-date-picker v-model="td.month" type="month" value-format="YYYY-MM" style="width: 160px" />
             </el-form-item>
 
             <el-form-item v-if="td.mode === 'project'" label="选择项目（可多选）">
@@ -69,14 +74,14 @@
               </el-select>
             </el-form-item>
 
-            <el-form-item label="PPT / 方案要点（可选，推荐粘贴关键页文字）">
+            <el-form-item label="补充要点（可选）">
               <el-input
-                v-model="td.pptNotes"
+                v-model="td.notes"
                 type="textarea"
-                :rows="4"
+                :rows="3"
                 maxlength="4000"
                 show-word-limit
-                placeholder="若系统未能自动抽取 PPT 正文，可在此粘贴目标、里程碑、分工等要点，会一并交给 AI"
+                placeholder="可补充本月重点（如上线节点、跨项目依赖），会与排期、PBC 一并交给 AI"
               />
             </el-form-item>
 
@@ -104,8 +109,8 @@
           </el-form>
 
           <div v-if="tdMeta" class="td-meta muted">
-            覆盖 {{ tdMeta.projectCount }} 个项目 · 生成 {{ tdMeta.taskCount }} 条任务
-            <span v-if="tdMeta.degradedCount">· 其中 {{ tdMeta.degradedCount }} 个项目 AI 降级为按排期兜底</span>
+            {{ tdMeta.month }} · 覆盖 {{ tdMeta.projectCount }} 个项目 · 生成 {{ tdMeta.taskCount }} 条任务
+            <span v-if="tdMeta.degradedCount">· 其中 {{ tdMeta.degradedCount }} 个项目 AI 降级为排期+PBC 兜底</span>
           </div>
 
           <el-table
@@ -117,9 +122,21 @@
             empty-text="暂无预览任务"
           >
             <el-table-column label="项目" prop="projectName" min-width="140" show-overflow-tooltip />
-            <el-table-column label="负责人" min-width="110">
+            <el-table-column label="负责人" min-width="130">
               <template #default="{ row }">
-                <el-input v-model="row.assigneeName" size="small" disabled />
+                <el-select
+                  v-model="row.assigneeId"
+                  size="small"
+                  filterable
+                  @change="(id: string) => onTdAssigneeChange(row, id)"
+                >
+                  <el-option
+                    v-for="m in membersForProject(row.projectId)"
+                    :key="m.id"
+                    :label="m.name"
+                    :value="m.id"
+                  />
+                </el-select>
               </template>
             </el-table-column>
             <el-table-column label="任务标题" min-width="200">
@@ -127,10 +144,13 @@
                 <el-input v-model="row.title" size="small" />
               </template>
             </el-table-column>
-            <el-table-column label="说明" min-width="220">
+            <el-table-column label="说明" min-width="200">
               <template #default="{ row }">
                 <el-input v-model="row.description" size="small" />
               </template>
+            </el-table-column>
+            <el-table-column label="来源" min-width="120" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.fromPbc || row.fromPhase || '—' }}</template>
             </el-table-column>
             <el-table-column label="截止日" width="150">
               <template #default="{ row }">
@@ -162,8 +182,15 @@
         </div>
       </el-tab-pane>
 
-      <!-- ========== 定时任务 ========== -->
-      <el-tab-pane label="定时任务" name="jobs">
+      <!-- ========== AI 管理 PBC ========== -->
+      <el-tab-pane label="AI管理PBC" name="pbc">
+        <div class="page-card">
+          <AiPbcAdminPanel ref="pbcPanelRef" />
+        </div>
+      </el-tab-pane>
+
+      <!-- ========== AI 定时管理 ========== -->
+      <el-tab-pane label="AI定时管理" name="jobs">
         <div class="page-card">
           <div class="muted tip">
             统一管理 AI/提醒类定时推送。改开关或时间后立即重注册调度（北京时间）。多点检查类任务用「检查窗口」。
@@ -376,7 +403,14 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { aiMgmtApi } from '../api';
+import AiPbcAdminPanel from '../components/AiPbcAdminPanel.vue';
 import AiScoreAdminPanel from '../components/AiScoreAdminPanel.vue';
+
+function thisMonth() {
+  const d = new Date();
+  const m = `${d.getMonth() + 1}`.padStart(2, '0');
+  return `${d.getFullYear()}-${m}`;
+}
 
 const tab = ref('score-users');
 const loading = ref(false);
@@ -405,11 +439,13 @@ const pickableGroups = computed(() => groups.value || []);
 
 // ---- AI 任务管理 ----
 const tdOptions = reactive<{ departments: any[]; projects: any[] }>({ departments: [], projects: [] });
+const tdProjectMembers = ref<Record<string, { id: string; name: string }[]>>({});
 const td = reactive({
   mode: 'project' as 'project' | 'department' | 'all',
   projectIds: [] as string[],
   departmentId: '' as string,
-  pptNotes: '',
+  month: thisMonth(),
+  notes: '',
   extraHint: '',
 });
 const tdTasks = ref<any[]>([]);
@@ -417,12 +453,14 @@ const tdMeta = ref<any>(null);
 const tdPreviewing = ref(false);
 const tdCommitting = ref(false);
 const tdOptionsLoaded = ref(false);
+const pbcPanelRef = ref<{ reload?: () => void } | null>(null);
 
 async function loadTdOptions() {
   try {
     const r = await aiMgmtApi.taskDecomposeOptions();
     tdOptions.departments = r?.departments || [];
     tdOptions.projects = r?.projects || [];
+    if (r?.month) td.month = r.month;
     tdOptionsLoaded.value = true;
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '任务分解选项加载失败');
@@ -432,6 +470,18 @@ async function loadTdOptions() {
 function onTdModeChange() {
   tdTasks.value = [];
   tdMeta.value = null;
+}
+
+function membersForProject(projectId: string) {
+  return tdProjectMembers.value[projectId] || [];
+}
+
+function onTdAssigneeChange(row: any, id: string) {
+  const hit = membersForProject(row.projectId).find((m) => m.id === id);
+  if (hit) {
+    row.assigneeId = hit.id;
+    row.assigneeName = hit.name;
+  }
 }
 
 function onTabChange(name: string | number) {
@@ -453,17 +503,27 @@ async function runTdPreview() {
       mode: td.mode,
       projectIds: td.mode === 'project' ? td.projectIds : undefined,
       departmentId: td.mode === 'department' ? td.departmentId : undefined,
-      pptNotes: td.pptNotes,
+      month: td.month,
+      notes: td.notes,
       extraHint: td.extraHint,
     });
     tdTasks.value = Array.isArray(r?.tasks) ? r.tasks : [];
+    const mem: Record<string, { id: string; name: string }[]> = {};
+    for (const p of r?.projects || []) {
+      mem[p.id] = Array.isArray(p.members) ? p.members : [];
+    }
+    tdProjectMembers.value = mem;
     tdMeta.value = {
+      month: r?.month || td.month,
       projectCount: r?.projectCount ?? 0,
       taskCount: r?.taskCount ?? tdTasks.value.length,
       degradedCount: r?.degradedCount ?? 0,
     };
-    if (!tdTasks.value.length) ElMessage.warning('没有生成任务，请补充排期或 PPT 要点后再试');
-    else ElMessage.success(`已生成 ${tdTasks.value.length} 条预览任务，确认无误后点击创建`);
+    if (!tdTasks.value.length) {
+      ElMessage.warning('没有生成任务，请确认项目有在职成员，并尽量完善排期或成员 PBC');
+    } else {
+      ElMessage.success(`已生成 ${tdTasks.value.length} 条预览任务，确认无误后点击创建`);
+    }
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || 'AI 分解失败');
   } finally {
@@ -537,7 +597,7 @@ async function loadJobs() {
     presets.value = r?.presets || [];
     syncDraft();
   } catch {
-    ElMessage.error('定时任务加载失败');
+    ElMessage.error('AI定时管理加载失败');
   } finally {
     loading.value = false;
   }
@@ -558,6 +618,7 @@ async function loadGroups() {
 async function reload() {
   const ops = [loadJobs(), loadGroups()];
   if (tab.value === 'tasks') ops.push(loadTdOptions());
+  if (tab.value === 'pbc') pbcPanelRef.value?.reload?.();
   await Promise.all(ops);
 }
 

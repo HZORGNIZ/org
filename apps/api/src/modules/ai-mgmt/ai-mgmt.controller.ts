@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { CurrentUser, CurrentUserPayload } from '../../common/current-user.decorator';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { Roles } from '../../common/roles.decorator';
 import { AiJobPatch, AiMgmtService } from './ai-mgmt.service';
+import { AiPbcAdminService } from './ai-pbc-admin.service';
 import { AiTaskDecomposeService, DecomposeMode, ProposedTask } from './ai-task-decompose.service';
 
 /** AI 管理（仅系统管理员） */
@@ -14,6 +15,7 @@ export class AiMgmtController {
   constructor(
     private aiMgmt: AiMgmtService,
     private taskDecompose: AiTaskDecomposeService,
+    private pbcAdmin: AiPbcAdminService,
   ) {}
 
   /** 定时任务列表 + 快捷预设 */
@@ -84,6 +86,8 @@ export class AiMgmtController {
       mode?: DecomposeMode;
       projectIds?: string[];
       departmentId?: string | null;
+      month?: string;
+      notes?: string;
       pptNotes?: string;
       extraHint?: string;
     },
@@ -98,5 +102,50 @@ export class AiMgmtController {
     @Body() body: { tasks?: Array<Partial<ProposedTask>> },
   ) {
     return this.taskDecompose.commit(me, body || {});
+  }
+
+  // ---- AI 管理 PBC ----
+  @Get('pbc/options')
+  pbcOptions() {
+    return this.pbcAdmin.options();
+  }
+
+  @Get('pbc/overview')
+  pbcOverview(
+    @Query('month') month?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.pbcAdmin.overview({ month, departmentId, projectId });
+  }
+
+  @Post('pbc/ai-summary')
+  pbcAiSummary(
+    @CurrentUser() me: CurrentUserPayload,
+    @Body()
+    body: {
+      month?: string;
+      departmentId?: string | null;
+      projectId?: string | null;
+      focus?: 'plan' | 'self' | 'both';
+    },
+  ) {
+    return this.pbcAdmin.aiSummary(me, body || {});
+  }
+
+  @Post('pbc/remind')
+  pbcRemind(
+    @CurrentUser() me: CurrentUserPayload,
+    @Body()
+    body: {
+      month?: string;
+      kind?: 'plan' | 'self';
+      userIds?: string[];
+      departmentId?: string | null;
+      projectId?: string | null;
+      autoMissing?: boolean;
+    },
+  ) {
+    return this.pbcAdmin.remindBatch(me, body || {});
   }
 }

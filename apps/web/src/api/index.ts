@@ -1368,16 +1368,35 @@ export const aiMgmtApi = {
   deleteGroup: (id: string) => api.del(`/ai-mgmt/groups/${id}`),
   /** AI 任务管理：范围选项 */
   taskDecomposeOptions: () => api.get<any>('/ai-mgmt/task-decompose/options'),
-  /** AI 一键分解预览（不落库） */
+  /** AI 一键分解预览（不落库）：排期 + 成员 PBC */
   taskDecomposePreview: (data: {
     mode: 'project' | 'department' | 'all';
     projectIds?: string[];
     departmentId?: string | null;
-    pptNotes?: string;
+    month?: string;
+    notes?: string;
     extraHint?: string;
   }) => api.post<any>('/ai-mgmt/task-decompose/preview', data),
   /** 确认创建并指派 */
   taskDecomposeCommit: (data: { tasks: any[] }) => api.post<any>('/ai-mgmt/task-decompose/commit', data),
+  /** AI 管理 PBC */
+  pbcOptions: () => api.get<any>('/ai-mgmt/pbc/options'),
+  pbcOverview: (params?: { month?: string; departmentId?: string | null; projectId?: string | null }) =>
+    api.get<any>('/ai-mgmt/pbc/overview', params),
+  pbcAiSummary: (data: {
+    month?: string;
+    departmentId?: string | null;
+    projectId?: string | null;
+    focus?: 'plan' | 'self' | 'both';
+  }) => api.post<any>('/ai-mgmt/pbc/ai-summary', data),
+  pbcRemind: (data: {
+    month?: string;
+    kind?: 'plan' | 'self';
+    userIds?: string[];
+    departmentId?: string | null;
+    projectId?: string | null;
+    autoMissing?: boolean;
+  }) => api.post<any>('/ai-mgmt/pbc/remind', data),
   /** AI 评估跑批 */
   scoreRuns: (month?: string) => api.get<any>('/ai-mgmt/scores/runs', month ? { month } : undefined),
   scoreRun: (id: string) => api.get<any>(`/ai-mgmt/scores/runs/${id}`),

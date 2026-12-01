@@ -18,7 +18,10 @@ export type ProposedTask = {
   dueDate: string | null;
   priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
   fromPhase?: string;
+  fromPbc?: string;
 };
+
+type MemberLite = { id: string; name: string; role: string; departmentId: string | null };
 
 type ProjectPack = {
   id: string;
@@ -29,12 +32,14 @@ type ProjectPack = {
   scheduleText: string;
   milestonesText: string;
   docsText: string;
-  pptText: string;
-  members: { id: string; name: string; role: string }[];
+  contentText: string;
+  pbcText: string;
+  members: MemberLite[];
   ownerId: string;
+  pbcItemCount: number;
 };
 
-/** AI 任务管理：按项目排期 + 需求/PPT 材料一键分解任务，并可批量落到成员名下 */
+/** AI 任务管理：按项目排期 + 成员月度 PBC 一键分解任务，并可批量落到成员名下 */
 @Injectable()
 export class AiTaskDecomposeService {
   private readonly logger = new Logger(AiTaskDecomposeService.name);
@@ -48,6 +53,10 @@ export class AiTaskDecomposeService {
   private bjDateStr(v: Date | null | undefined): string | null {
     if (!v) return null;
     return fmtBeijingDate(v);
+  }
+
+  private currentMonth(): string {
+    return fmtBeijingDate(new Date()).slice(0, 7);
   }
 
   /** 范围选项：部门 + 进行中项目（含排期/成员数） */
@@ -78,6 +87,7 @@ export class AiTaskDecomposeService {
       }),
     ]);
     return {
+      month: this.currentMonth(),
       departments: departments.map((d) => ({
         id: d.id,
         name: d.name,
@@ -98,17 +108,17 @@ export class AiTaskDecomposeService {
     };
   }
 
-  /** 解析目标项目 ID 列表 */
-  private async resolveProjectIds(input: {
+  /** 解析目标项目 ID 列表；department/all 时同时返回可指派成员范围 */
+  private async resolveScope(input: {
     mode: DecomposeMode;
     projectIds?: string[];
     departmentId?: string | null;
-  }): Promise<string[]> {
+  }): Promise<{ projectIds: string[]; assigneeFilterIds: string[] | null }> {
     const mode = input.mode;
     if (mode === 'project') {
       const ids = [...new Set((input.projectIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
       if (!ids.length) throw new BadRequestException('请至少选择一个项目');
-      return ids.slice(0, 30);
+      return { projectIds: ids.slice(0, 30), assigneeFilterIds: null };
     }
 
     let memberIds: string[] = [];
@@ -122,7 +132,6 @@ export class AiTaskDecomposeService {
       memberIds = members.map((m) => m.id);
       if (!memberIds.length) throw new BadRequestException('该部门暂无在职成员');
     } else {
-      // 全员：所有在职账号参与/负责的进行中项目
       const all = await this.prisma.user.findMany({
         where: { active: true },
         select: { id: true },
@@ -143,11 +152,19 @@ export class AiTaskDecomposeService {
       orderBy: { updatedAt: 'desc' },
     });
     if (!rows.length) throw new BadRequestException('所选范围内没有可分解的进行中项目');
-    return rows.map((r) => r.id);
+    return {
+      projectIds: rows.map((r) => r.id),
+      assigneeFilterIds: mode === 'department' ? memberIds : null,
+    };
   }
 
-  /** 拉取单项目上下文（排期 + 里程碑 + 需求/PPT 材料文本） */
-  private async loadProjectPack(projectId: string, pptNotes: string): Promise<ProjectPack | null> {
+  /** 拉取单项目上下文（排期 + 项目内容 + 成员本月 PBC） */
+  private async loadProjectPack(
+    projectId: string,
+    month: string,
+    notes: string,
+    assigneeFilterIds: string[] | null,
+  ): Promise<ProjectPack | null> {
     const p = await this.prisma.project.findFirst({
       where: { id: projectId, deletedAt: null },
       select: {
@@ -158,10 +175,10 @@ export class AiTaskDecomposeService {
         endDate: true,
         ownerId: true,
         requirementDocIds: true,
-        owner: { select: { id: true, name: true, active: true } },
+        owner: { select: { id: true, name: true, active: true, departmentId: true } },
         members: {
           select: {
-            user: { select: { id: true, name: true, role: true, active: true } },
+            user: { select: { id: true, name: true, role: true, active: true, departmentId: true } },
           },
         },
         schedule: { orderBy: [{ sortOrder: 'asc' }, { startDate: 'asc' }] },
@@ -170,17 +187,26 @@ export class AiTaskDecomposeService {
     });
     if (!p) return null;
 
-    const membersMap = new Map<string, { id: string; name: string; role: string }>();
-    if (p.owner && p.owner.active !== false) {
-      membersMap.set(p.owner.id, { id: p.owner.id, name: p.owner.name, role: '负责人' });
-    }
-    for (const m of p.members) {
-      if (!m.user || m.user.active === false) continue;
-      if (!membersMap.has(m.user.id)) {
-        membersMap.set(m.user.id, { id: m.user.id, name: m.user.name, role: '成员' });
+    const filterSet = assigneeFilterIds ? new Set(assigneeFilterIds) : null;
+    const membersMap = new Map<string, MemberLite>();
+    const maybeAdd = (u: { id: string; name: string; role?: string; active?: boolean | null; departmentId: string | null }, role: string) => {
+      if (!u || u.active === false) return;
+      if (filterSet && !filterSet.has(u.id)) return;
+      if (!membersMap.has(u.id)) {
+        membersMap.set(u.id, {
+          id: u.id,
+          name: u.name,
+          role,
+          departmentId: u.departmentId,
+        });
       }
+    };
+    if (p.owner) maybeAdd(p.owner, '负责人');
+    for (const m of p.members) {
+      if (m.user) maybeAdd(m.user, '成员');
     }
     const members = [...membersMap.values()];
+    if (!members.length) return null;
 
     const scheduleText = p.schedule.length
       ? p.schedule
@@ -195,42 +221,59 @@ export class AiTaskDecomposeService {
       ? p.milestones.map((m, i) => `${i + 1}. ${m.name} 到期 ${this.bjDateStr(m.dueDate)}${m.description ? ' · ' + m.description : ''}`).join('\n')
       : '（暂无里程碑）';
 
-    // 需求文档 + 项目空间里名字像 PPT 的文件
     const reqDocs = p.requirementDocIds.length
       ? await this.prisma.documentFile.findMany({
           where: { id: { in: p.requirementDocIds } },
           select: { id: true, name: true, mimeType: true, fileKey: true, note: true },
         })
       : [];
-    const pptLike = await this.prisma.documentFile.findMany({
-      where: {
-        projectId: p.id,
-        OR: [
-          { name: { contains: '.ppt' } },
-          { name: { contains: '.PPT' } },
-          { name: { contains: 'PPT' } },
-          { mimeType: { contains: 'presentation' } },
-        ],
-      },
-      take: 8,
+    const recentDocs = await this.prisma.documentFile.findMany({
+      where: { projectId: p.id },
+      take: 6,
       orderBy: { updatedAt: 'desc' },
       select: { id: true, name: true, mimeType: true, fileKey: true, note: true },
     });
     const docMap = new Map<string, (typeof reqDocs)[0]>();
-    for (const d of [...reqDocs, ...pptLike]) docMap.set(d.id, d);
+    for (const d of [...reqDocs, ...recentDocs]) docMap.set(d.id, d);
     const docs = [...docMap.values()];
-
     const docsText = docs.length
       ? docs.map((d) => `- ${d.name}${d.note ? '（' + d.note + '）' : ''}`).join('\n')
-      : '（无需求/PPT 附件）';
+      : '（无项目附件）';
 
     const extracted: string[] = [];
     for (const d of docs.slice(0, 4)) {
       const text = await this.extractDocText(d.fileKey, d.name, d.mimeType);
       if (text) extracted.push(`【${d.name}】\n${text}`);
     }
-    if (pptNotes.trim()) extracted.unshift(`【人工补充的 PPT/方案要点】\n${pptNotes.trim().slice(0, 4000)}`);
-    const pptText = extracted.length ? extracted.join('\n\n').slice(0, 8000) : '（暂无 PPT/方案正文，仅依据排期与项目描述分解）';
+    if (notes.trim()) extracted.unshift(`【人工补充要点】\n${notes.trim().slice(0, 4000)}`);
+    const contentText = extracted.length
+      ? extracted.join('\n\n').slice(0, 6000)
+      : '（暂无附件正文，主要依据项目描述、排期与成员 PBC）';
+
+    // 成员本月 PBC
+    const pbcs = await this.prisma.pbc.findMany({
+      where: { month, ownerId: { in: members.map((m) => m.id) } },
+      select: { ownerId: true, items: true, total: true, status: true },
+    });
+    const pbcByOwner = new Map(pbcs.map((r) => [r.ownerId, r]));
+    const pbcBlocks: string[] = [];
+    let pbcItemCount = 0;
+    for (const m of members) {
+      const row = pbcByOwner.get(m.id);
+      const items = Array.isArray(row?.items) ? (row!.items as any[]) : [];
+      if (!items.length) {
+        pbcBlocks.push(`- ${m.name}(${m.id})[${m.role}]：本月尚未填写 PBC`);
+        continue;
+      }
+      pbcItemCount += items.length;
+      const lines = items
+        .map((it, i) => `  ${i + 1}. ${String(it?.content || '').trim()}（${Number(it?.score) || 0}分）`)
+        .filter((l) => !l.includes('. （'));
+      pbcBlocks.push(
+        `- ${m.name}(${m.id})[${m.role}] 状态=${row?.status || 'DRAFT'} 合计=${row?.total ?? 0}\n${lines.join('\n')}`,
+      );
+    }
+    const pbcText = pbcBlocks.length ? pbcBlocks.join('\n') : '（范围内成员均无 PBC）';
 
     return {
       id: p.id,
@@ -241,9 +284,11 @@ export class AiTaskDecomposeService {
       scheduleText,
       milestonesText,
       docsText,
-      pptText,
+      contentText,
+      pbcText,
       members,
-      ownerId: p.ownerId,
+      ownerId: filterSet && !filterSet.has(p.ownerId) ? members[0].id : p.ownerId,
+      pbcItemCount,
     };
   }
 
@@ -264,7 +309,6 @@ export class AiTaskDecomposeService {
           .trim()
           .slice(0, 3000);
       }
-      // pptx：zip 内 ppt/slides/slideN.xml，用系统 unzip 抽文本（服务器 Linux 常见）
       return await this.extractPptxText(buf);
     } catch (e: any) {
       this.logger.warn(`抽取文档文本失败 ${name}: ${e?.message || e}`);
@@ -286,7 +330,6 @@ export class AiTaskDecomposeService {
         maxBuffer: 8 * 1024 * 1024,
         shell: false,
       }).catch(async () => {
-        // 通配失败时列出 slide 再逐个抽
         const { stdout: list } = await execFileAsync('unzip', ['-Z1', tmp], { maxBuffer: 2 * 1024 * 1024 });
         const slides = String(list)
           .split('\n')
@@ -313,7 +356,7 @@ export class AiTaskDecomposeService {
     }
   }
 
-  private memberListText(members: ProjectPack['members']) {
+  private memberListText(members: MemberLite[]) {
     return members.map((m) => `${m.name}(${m.id})[${m.role}]`).join('、') || '（无成员）';
   }
 
@@ -330,12 +373,11 @@ export class AiTaskDecomposeService {
   private pickAssignee(
     preferredName: string | undefined,
     preferredId: string | undefined,
-    members: ProjectPack['members'],
+    members: MemberLite[],
     ownerId: string,
   ) {
     if (preferredId && members.some((m) => m.id === preferredId)) {
-      const hit = members.find((m) => m.id === preferredId)!;
-      return hit;
+      return members.find((m) => m.id === preferredId)!;
     }
     if (preferredName) {
       const name = preferredName.trim();
@@ -352,34 +394,44 @@ export class AiTaskDecomposeService {
       mode?: DecomposeMode;
       projectIds?: string[];
       departmentId?: string | null;
+      month?: string;
+      notes?: string;
+      /** @deprecated 兼容旧前端字段 */
       pptNotes?: string;
       extraHint?: string;
     },
   ) {
     const mode = (body.mode || 'project') as DecomposeMode;
     if (!['project', 'department', 'all'].includes(mode)) throw new BadRequestException('mode 无效');
-    const projectIds = await this.resolveProjectIds({
+    const monthRaw = String(body.month || this.currentMonth()).trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthRaw)) throw new BadRequestException('月份格式须为 YYYY-MM');
+    const { projectIds, assigneeFilterIds } = await this.resolveScope({
       mode,
       projectIds: body.projectIds,
       departmentId: body.departmentId,
     });
-    const pptNotes = String(body.pptNotes || '').trim();
+    const notes = String(body.notes || body.pptNotes || '').trim();
     const extraHint = String(body.extraHint || '').trim().slice(0, 1000);
 
     const packs: ProjectPack[] = [];
     for (const id of projectIds) {
-      const pack = await this.loadProjectPack(id, pptNotes);
+      const pack = await this.loadProjectPack(id, monthRaw, notes, assigneeFilterIds);
       if (pack) packs.push(pack);
     }
-    if (!packs.length) throw new BadRequestException('没有可分解的项目');
+    if (!packs.length) {
+      throw new BadRequestException(
+        mode === 'department'
+          ? '该部门成员所在的进行中项目里，没有可指派的本部门成员'
+          : '没有可分解的项目（需有在职成员）',
+      );
+    }
 
     const tasks: ProposedTask[] = [];
     let degradedCount = 0;
-    // 控制并发，避免一次打爆 AI
     const concurrency = 3;
     for (let i = 0; i < packs.length; i += concurrency) {
       const batch = packs.slice(i, i + concurrency);
-      const parts = await Promise.all(batch.map((pack) => this.decomposeOne(pack, extraHint)));
+      const parts = await Promise.all(batch.map((pack) => this.decomposeOne(pack, monthRaw, extraHint)));
       for (const part of parts) {
         if (part.degraded) degradedCount += 1;
         tasks.push(...part.tasks);
@@ -388,6 +440,7 @@ export class AiTaskDecomposeService {
 
     return {
       mode,
+      month: monthRaw,
       projectCount: packs.length,
       taskCount: tasks.length,
       degradedCount,
@@ -397,12 +450,13 @@ export class AiTaskDecomposeService {
         name: p.name,
         memberCount: p.members.length,
         hasSchedule: !p.scheduleText.includes('暂无'),
-        hasPpt: !p.pptText.includes('暂无 PPT'),
+        pbcItemCount: p.pbcItemCount,
+        members: p.members.map((m) => ({ id: m.id, name: m.name })),
       })),
     };
   }
 
-  private async decomposeOne(pack: ProjectPack, extraHint: string) {
+  private async decomposeOne(pack: ProjectPack, month: string, extraHint: string) {
     const ai = await this.ai.generateJson<{
       tasks?: Array<{
         title?: string;
@@ -412,16 +466,19 @@ export class AiTaskDecomposeService {
         assigneeId?: string;
         priority?: string;
         fromPhase?: string;
+        fromPbc?: string;
       }>;
     }>('project.task.decompose', {
       projectName: pack.name,
       description: pack.description,
       startDate: pack.startDate || '未定',
       endDate: pack.endDate || '未定',
+      month,
       schedule: pack.scheduleText,
       milestones: pack.milestonesText,
       docs: pack.docsText,
-      ppt: pack.pptText,
+      content: pack.contentText,
+      pbc: pack.pbcText,
       members: this.memberListText(pack.members),
       extraHint: extraHint || '无',
     });
@@ -430,35 +487,7 @@ export class AiTaskDecomposeService {
     let raw = ai?.tasks || [];
     if (!raw.length) {
       degraded = true;
-      // 兜底：按排期阶段各建一条给负责人
-      const phaseLines = pack.scheduleText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter((l) => /^\d+\./.test(l));
-      if (phaseLines.length) {
-        raw = phaseLines.map((line) => {
-          const name = line.replace(/^\d+\.\s*/, '').split(/\s+\d{4}-/)[0] || '阶段任务';
-          const endMatch = line.match(/(\d{4}-\d{2}-\d{2})(?!.*\d{4}-\d{2}-\d{2})/);
-          return {
-            title: `推进「${name.trim()}」`,
-            description: `依据项目排期自动生成：${line}`,
-            dueDate: endMatch?.[1] || pack.endDate || undefined,
-            assigneeId: pack.ownerId,
-            priority: 'MEDIUM',
-            fromPhase: name.trim(),
-          };
-        });
-      } else {
-        raw = [
-          {
-            title: `推进项目「${pack.name}」本期工作`,
-            description: '暂无排期，请按项目目标拆分执行并补充排期。',
-            dueDate: pack.endDate || undefined,
-            assigneeId: pack.ownerId,
-            priority: 'MEDIUM',
-          },
-        ];
-      }
+      raw = this.fallbackTasks(pack);
     }
 
     const prios = new Set(['LOW', 'MEDIUM', 'HIGH', 'URGENT']);
@@ -480,9 +509,78 @@ export class AiTaskDecomposeService {
         dueDate: this.normalizeDue(t?.dueDate, pack.endDate, idx, raw.length),
         priority: (prios.has(prio) ? prio : 'MEDIUM') as ProposedTask['priority'],
         fromPhase: String(t?.fromPhase || '').trim() || undefined,
+        fromPbc: String(t?.fromPbc || '').trim() || undefined,
       });
     });
     return { tasks, degraded };
+  }
+
+  /** AI 失败时：排期阶段 + 成员 PBC 事项兜底生成 */
+  private fallbackTasks(pack: ProjectPack) {
+    const out: Array<{
+      title: string;
+      description: string;
+      dueDate?: string;
+      assigneeId: string;
+      priority: string;
+      fromPhase?: string;
+      fromPbc?: string;
+    }> = [];
+
+    const phaseLines = pack.scheduleText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^\d+\./.test(l));
+    for (const line of phaseLines.slice(0, 8)) {
+      const name = line.replace(/^\d+\.\s*/, '').split(/\s+\d{4}-/)[0] || '阶段任务';
+      const endMatch = line.match(/(\d{4}-\d{2}-\d{2})(?!.*\d{4}-\d{2}-\d{2})/);
+      out.push({
+        title: `推进「${name.trim()}」`,
+        description: `依据项目排期自动生成：${line}`,
+        dueDate: endMatch?.[1] || pack.endDate || undefined,
+        assigneeId: pack.ownerId,
+        priority: 'MEDIUM',
+        fromPhase: name.trim(),
+      });
+    }
+
+    // 把有 PBC 的成员事项也落成任务（按成员轮转）
+    const pbcBlocks = pack.pbcText.split('\n- ').filter(Boolean);
+    for (const block of pbcBlocks) {
+      const head = block.split('\n')[0] || '';
+      const idMatch = head.match(/\(([a-z0-9]+)\)/i);
+      const member = idMatch ? pack.members.find((m) => m.id === idMatch[1]) : null;
+      if (!member) continue;
+      if (head.includes('尚未填写')) continue;
+      const itemLines = block
+        .split('\n')
+        .slice(1)
+        .map((l) => l.trim())
+        .filter((l) => /^\d+\./.test(l) || /^\s*\d+\./.test(l));
+      for (const il of itemLines.slice(0, 4)) {
+        const content = il.replace(/^\s*\d+\.\s*/, '').replace(/（\d+分）\s*$/, '').trim();
+        if (!content) continue;
+        out.push({
+          title: content.slice(0, 40),
+          description: `来自 ${member.name} 本月 PBC：${content}`,
+          dueDate: pack.endDate || undefined,
+          assigneeId: member.id,
+          priority: 'MEDIUM',
+          fromPbc: content.slice(0, 80),
+        });
+      }
+    }
+
+    if (!out.length) {
+      out.push({
+        title: `推进项目「${pack.name}」本期工作`,
+        description: '暂无排期与可用 PBC，请按项目目标拆分执行并补充排期/PBC。',
+        dueDate: pack.endDate || undefined,
+        assigneeId: pack.ownerId,
+        priority: 'MEDIUM',
+      });
+    }
+    return out;
   }
 
   /** 确认创建：把预览任务落到看板并指派成员 */

@@ -10,6 +10,7 @@ import { AiScoreController } from './ai-score.controller';
 import { AiScoreQueue } from './ai-score.queue';
 import { AiScoreService } from './ai-score.service';
 import { AiScoreWorker } from './ai-score.worker';
+import { AiPbcAdminService } from './ai-pbc-admin.service';
 import { AiTaskDecomposeService } from './ai-task-decompose.service';
 
 @Module({
@@ -18,6 +19,7 @@ import { AiTaskDecomposeService } from './ai-task-decompose.service';
   providers: [
     AiMgmtService,
     AiTaskDecomposeService,
+    AiPbcAdminService,
     AiScoreService,
     AiScoreQueue,
     AiScoreWorker,
