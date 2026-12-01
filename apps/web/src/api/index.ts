@@ -74,6 +74,9 @@ export const departmentsApi = {
   /** 设置某人直属上级；parentId 传 null 置为根 */
   setReportsTo: (userId: string, parentId: string | null) =>
     api.put<any>('/departments/report-to', { userId, parentId }),
+  /** 批量设置直属上级（管理员；parentId 传 null 置为根） */
+  batchSetReportsTo: (userIds: string[], parentId: string | null) =>
+    api.put<any>('/departments/report-to/batch', { userIds, parentId }),
 };
 
 // ---------- 数据看板 ----------

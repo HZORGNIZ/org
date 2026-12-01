@@ -1012,6 +1012,36 @@ export class DepartmentsService {
    * 且新上级只能是自己或同一名册成员（避免把本部门成员挂到自己看不见的体系下）。
    * 校验：上级存在且启用、非本人、且沿上级链上溯不成环（新上级不能是本人后代）。
    */
+  /**
+   * 批量改直属上级（仅管理员入口调用）：逐人走 setReportsTo，单人失败不阻断其余人。
+   * parentId 为空=置为根；会自动跳过「把自己设为自己上级」。
+   */
+  async batchSetReportsTo(operator: { id: string; role: string }, userIds: string[], parentId: string | null) {
+    if (operator.role !== Role.ADMIN) throw new ForbiddenException('仅系统管理员可批量调整汇报对象');
+    const ids = [...new Set((userIds ?? []).map((x) => String(x || '').trim()).filter(Boolean))];
+    if (!ids.length) throw new BadRequestException('请选择要调整的成员');
+    if (ids.length > 200) throw new BadRequestException('单次最多调整 200 人');
+    const results: { userId: string; ok: boolean; error?: string }[] = [];
+    let ok = 0;
+    let failed = 0;
+    for (const userId of ids) {
+      if (parentId && userId === parentId) {
+        results.push({ userId, ok: false, error: '不能将自己设为直属上级' });
+        failed += 1;
+        continue;
+      }
+      try {
+        await this.setReportsTo(operator, userId, parentId);
+        results.push({ userId, ok: true });
+        ok += 1;
+      } catch (e: any) {
+        results.push({ userId, ok: false, error: e?.message || '调整失败' });
+        failed += 1;
+      }
+    }
+    return { ok, failed, total: ids.length, parentId, results };
+  }
+
   async setReportsTo(operator: { id: string; role: string }, userId: string, parentId: string | null) {
     const isAdmin = operator.role === Role.ADMIN;
     if (!isAdmin) {

@@ -59,6 +59,20 @@ export class DepartmentsController {
     return this.departments.setReportsTo({ id: user.id, role: user.role }, body?.userId, body?.parentId ?? null);
   }
 
+  /** 批量设置直属上级（管理员；逐人校验防环，返回成功/失败明细） */
+  @Put('report-to/batch')
+  @Roles(Role.ADMIN)
+  batchSetReportsTo(
+    @CurrentUser() user: CurrentUserPayload,
+    @Body() body: { userIds?: string[]; parentId?: string | null },
+  ) {
+    return this.departments.batchSetReportsTo(
+      { id: user.id, role: user.role },
+      body?.userIds ?? [],
+      body?.parentId === undefined ? null : body.parentId,
+    );
+  }
+
   /** 回填默认汇报对象（仅系统管理员）：把未设置/失效上级的成员按「主部门负责人(含共管人)→在职管理员」写入直属上级，幂等且只补空值不覆盖手动 */
   @Post('backfill-reports-to')
   @Roles(Role.ADMIN)

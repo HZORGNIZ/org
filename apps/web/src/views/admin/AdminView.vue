@@ -12,7 +12,68 @@
         用户管理
         <el-button type="primary" size="small" @click="showCreateUser = true">新增用户</el-button>
       </div>
-      <el-table :data="users" v-loading="loadingUsers" size="small" class="table">
+      <div class="user-toolbar">
+        <el-select v-model="userFilterRole" clearable placeholder="按角色" size="small" class="user-filter-role">
+          <el-option label="管理员" value="ADMIN" />
+          <el-option label="部门负责人" value="DEPT_LEADER" />
+          <el-option label="项目负责人" value="PROJECT_LEADER" />
+          <el-option label="成员" value="MEMBER" />
+        </el-select>
+        <el-input
+          v-model="userFilterName"
+          clearable
+          size="small"
+          placeholder="按姓名查询"
+          class="user-filter-name"
+        />
+        <el-select
+          v-model="userFilterReportsTo"
+          clearable
+          filterable
+          size="small"
+          placeholder="按汇报对象"
+          class="user-filter-boss"
+        >
+          <el-option label="未设置" value="__none__" />
+          <el-option v-for="u in reportsToFilterOptions" :key="u.id" :label="u.name" :value="u.id" />
+        </el-select>
+        <el-button size="small" text :disabled="!userFilterActive" @click="resetUserFilters">清空筛选</el-button>
+        <span class="muted user-filter-count">显示 {{ filteredUsers.length }} / {{ users.length }}</span>
+      </div>
+      <div v-if="selectedUserIds.length" class="user-batch-bar">
+        <span>已选 {{ selectedUserIds.length }} 人</span>
+        <el-select
+          v-model="batchReportsToId"
+          clearable
+          filterable
+          size="small"
+          placeholder="批量设为汇报给…"
+          class="user-batch-boss"
+        >
+          <el-option label="置为根（无上级）" value="__root__" />
+          <el-option
+            v-for="u in batchReporteeOptions"
+            :key="u.id"
+            :label="u.name"
+            :value="u.id"
+            :disabled="selectedUserIds.includes(u.id)"
+          />
+        </el-select>
+        <el-button type="primary" size="small" :loading="batchSavingReports" :disabled="!batchReportsToId" @click="batchSetReportsTo">
+          批量修改汇报对象
+        </el-button>
+        <el-button size="small" text @click="clearUserSelection">取消选择</el-button>
+      </div>
+      <el-table
+        ref="userTableRef"
+        :data="filteredUsers"
+        v-loading="loadingUsers"
+        size="small"
+        class="table"
+        row-key="id"
+        @selection-change="onUserSelectionChange"
+      >
+        <el-table-column type="selection" width="42" :reserve-selection="true" />
         <el-table-column prop="name" label="姓名" min-width="100" sortable>
           <template #default="{ row }">
             <div class="user-cell">
@@ -838,6 +899,99 @@ const editingUser = ref(false);
 const resettingPwd = ref(false);
 const editUserId = ref('');
 const editUserForm = reactive({ username: '', name: '', phone: '', departmentId: '', additionalDepartmentIds: [] as string[] });
+
+/** 用户管理筛选：角色 / 姓名 / 汇报对象 */
+const userFilterRole = ref('');
+const userFilterName = ref('');
+const userFilterReportsTo = ref('');
+const userFilterActive = computed(
+  () => !!(userFilterRole.value || userFilterName.value.trim() || userFilterReportsTo.value),
+);
+/** 汇报对象筛选项：当前担任过上级的人（按姓名） */
+const reportsToFilterOptions = computed(() => {
+  const ids = new Set(users.value.map((u) => u.reportsToId).filter(Boolean));
+  return users.value
+    .filter((u) => ids.has(u.id))
+    .slice()
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh'));
+});
+const filteredUsers = computed(() => {
+  const role = userFilterRole.value;
+  const nameQ = userFilterName.value.trim().toLowerCase();
+  const boss = userFilterReportsTo.value;
+  return users.value.filter((u) => {
+    if (role && u.role !== role) return false;
+    if (nameQ && !String(u.name || '').toLowerCase().includes(nameQ)) return false;
+    if (boss === '__none__' && u.reportsToId) return false;
+    if (boss && boss !== '__none__' && u.reportsToId !== boss) return false;
+    return true;
+  });
+});
+function resetUserFilters() {
+  userFilterRole.value = '';
+  userFilterName.value = '';
+  userFilterReportsTo.value = '';
+}
+
+/** 批量改汇报对象 */
+const userTableRef = ref<any>(null);
+const selectedUsers = ref<any[]>([]);
+const selectedUserIds = computed(() => selectedUsers.value.map((u) => u.id));
+const batchReportsToId = ref('');
+const batchSavingReports = ref(false);
+const batchReporteeOptions = computed(() =>
+  users.value
+    .filter((u) => u.active !== false)
+    .slice()
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh')),
+);
+function onUserSelectionChange(rows: any[]) {
+  selectedUsers.value = rows || [];
+}
+function clearUserSelection() {
+  selectedUsers.value = [];
+  batchReportsToId.value = '';
+  userTableRef.value?.clearSelection?.();
+}
+async function batchSetReportsTo() {
+  const ids = selectedUserIds.value;
+  if (!ids.length) {
+    ElMessage.warning('请先勾选要调整的成员');
+    return;
+  }
+  const raw = batchReportsToId.value;
+  if (!raw) {
+    ElMessage.warning('请选择新的汇报对象');
+    return;
+  }
+  const parentId = raw === '__root__' ? null : raw;
+  if (parentId && ids.includes(parentId)) {
+    ElMessage.warning('不能把选中成员设为向其中某人汇报（目标人已在勾选名单内）');
+    return;
+  }
+  const bossName = parentId ? users.value.find((u) => u.id === parentId)?.name || '指定上级' : '根（无上级）';
+  try {
+    await ElMessageBox.confirm(
+      `将把已选 ${ids.length} 人的汇报对象统一改为「${bossName}」，是否继续？`,
+      '批量修改汇报对象',
+      { type: 'warning', confirmButtonText: '确认修改' },
+    );
+  } catch {
+    return;
+  }
+  batchSavingReports.value = true;
+  try {
+    const res = await departmentsApi.batchSetReportsTo(ids, parentId);
+    const ok = res?.ok ?? 0;
+    const failed = res?.failed ?? 0;
+    if (failed) ElMessage.warning(`成功 ${ok} 人，失败 ${failed} 人（可能成环或权限限制）`);
+    else ElMessage.success(`已批量更新 ${ok} 人的汇报对象`);
+    users.value = await usersApi.list();
+    clearUserSelection();
+  } finally {
+    batchSavingReports.value = false;
+  }
+}
 
 // ---- 部门与岗位 ----
 const departments = ref<any[]>([]);
@@ -1694,6 +1848,40 @@ onBeforeUnmount(() => {
 }
 .table {
   width: 100%;
+}
+.user-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+.user-filter-role {
+  width: 130px;
+}
+.user-filter-name {
+  width: 160px;
+}
+.user-filter-boss {
+  width: 160px;
+}
+.user-filter-count {
+  font-size: 12px;
+}
+.user-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f5f9ff;
+  border: 1px solid #d6e4f7;
+  font-size: 13px;
+}
+.user-batch-boss {
+  width: 200px;
 }
 .user-cell {
   display: flex;
