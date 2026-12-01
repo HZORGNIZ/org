@@ -29,6 +29,9 @@
         <el-menu-item index="/meetings">
           <el-icon><ChatDotSquare /></el-icon><span>会议活动</span>
         </el-menu-item>
+        <el-menu-item index="/office-visits">
+          <el-icon><Calendar /></el-icon><span>到岗预约</span>
+        </el-menu-item>
         <el-menu-item index="/data-center">
           <el-icon><Notebook /></el-icon><span>资料中心</span>
         </el-menu-item>
@@ -39,7 +42,7 @@
           <el-icon><Avatar /></el-icon><span>老板分身</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/mgmt">
-          <el-icon><Calendar /></el-icon><span>管理工作</span>
+          <el-icon><Finished /></el-icon><span>管理工作</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/ai-mgmt">
           <el-icon><Cpu /></el-icon><span>AI 管理</span>

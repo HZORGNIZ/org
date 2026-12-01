@@ -19,6 +19,7 @@ import { MembersModule } from './modules/members/members.module';
 import { MgmtModule } from './modules/mgmt/mgmt.module';
 import { NewsModule } from './modules/news/news.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { OfficeVisitModule } from './modules/office-visit/office-visit.module';
 import { PbcModule } from './modules/pbc/pbc.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -60,6 +61,7 @@ import { UsersModule } from './modules/users/users.module';
     IntakeModule,
     InventoryModule,
     AgentModule,
+    OfficeVisitModule,
   ],
 })
 export class AppModule {}

@@ -50,6 +50,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'reports', name: 'reports', component: () => import('../views/ReportsView.vue') },
       // 老板分身（仅管理员）：承载原工作台「我的日程」
       { path: 'boss', name: 'boss', component: () => import('../views/BossAvatarView.vue'), meta: { admin: true } },
+      // 到岗预约：近 7 天来公司登记（全员可见；开放时段仅管理员）
+      { path: 'office-visits', name: 'office-visits', component: () => import('../views/OfficeVisitView.vue') },
       // 日报看板 / 工时统计已内迁为「工作管理」的大 tab：旧链接带上对应 tab
       { path: 'reports/stats', redirect: { name: 'reports', query: { tab: 'board' } } },
       { path: 'reports/weekly-aggregate', name: 'company-weekly-report', component: () => import('../views/CompanyWeeklyView.vue') },

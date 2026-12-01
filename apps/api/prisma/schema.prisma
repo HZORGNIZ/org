@@ -267,6 +267,8 @@ model User {
   twinAsRequester TwinMessage[] @relation("TwinMessageRequester") // 我通过老师分身留下的留言
   timeSlots UserTimeSlot[] // 一次性可约/不可约时段（老师临时调整）
   personalEvents PersonalEvent[] // 我的日程：个人安排的事项与开放可约时段
+  officeOpenSlots OfficeOpenSlot[] @relation("OfficeOpenSlotCreator") // 我放出的到岗可来时段
+  officeVisits OfficeVisit[] @relation("OfficeVisitUser") // 我登记的到岗时间
 
   department     Department? @relation("DeptMembers", fields: [departmentId], references: [id], onDelete: SetNull)
   reportsTo      User?    @relation("UserReports", fields: [reportsToId], references: [id], onDelete: SetNull)
@@ -1515,6 +1517,45 @@ model TwinMessage {
 
   @@index([ownerId, status, createdAt])
   @@index([requesterId, createdAt])
+}
+
+// 到岗开放时段：管理员放出「近 7 天可来公司」的时间窗（多人可同段登记）
+model OfficeOpenSlot {
+  id          String   @id @default(cuid())
+  createdById String
+  date        DateTime // 当天 00:00（北京墙钟字面量）
+  startMin    Int // 当天分钟数，如 10:00 = 600
+  endMin      Int
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User          @relation("OfficeOpenSlotCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  visits    OfficeVisit[]
+
+  @@index([date, startMin])
+  @@index([createdById, date])
+}
+
+// 到岗登记：成员在开放窗内登记自己要来公司的时段（默认直接确认，无需审批）
+model OfficeVisit {
+  id         String   @id @default(cuid())
+  userId     String
+  openSlotId String?
+  date       DateTime // 当天 00:00（北京墙钟字面量）
+  startMin   Int
+  endMin     Int
+  note       String?
+  status     String   @default("CONFIRMED") // CONFIRMED / CANCELLED
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user     User            @relation("OfficeVisitUser", fields: [userId], references: [id], onDelete: Cascade)
+  openSlot OfficeOpenSlot? @relation(fields: [openSlotId], references: [id], onDelete: SetNull)
+
+  @@index([date, status])
+  @@index([userId, date])
+  @@index([openSlotId])
 }
 
 // 个人日程事件：「我的日程」时间轴里自己安排的事项（这个时间我要做什么）

@@ -1,0 +1,374 @@
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <div class="page-title">到岗预约</div>
+        <div class="muted tip">近 7 天来公司提前登记。管理员先放出「可来」时段，同事在开放窗内点选登记；同一时段可多人。</div>
+      </div>
+      <div class="head-actions">
+        <el-button v-if="data?.canManage" type="primary" @click="openCreateOpen()">开放可来时段</el-button>
+        <el-button :loading="loading" @click="load">刷新</el-button>
+      </div>
+    </div>
+
+    <div v-if="data" class="summary">
+      <span>开放 {{ data.summary?.openCount ?? 0 }} 段</span>
+      <span>已登记 {{ data.summary?.visitCount ?? 0 }} 人次</span>
+      <span>我的 {{ data.summary?.myVisitCount ?? 0 }} 段</span>
+      <span class="muted">{{ data.from }} ~ {{ data.to }}</span>
+    </div>
+
+    <div v-loading="loading" class="days">
+      <div v-for="d in data?.days || []" :key="d.date" class="day-card" :class="{ today: d.date === data?.today }">
+        <div class="day-head">
+          <div class="day-title">
+            <b>{{ d.label }}</b>
+            <el-tag v-if="d.date === data?.today" size="small" type="success" effect="plain">今天</el-tag>
+          </div>
+          <div class="muted">到岗 {{ d.visitCount }} 人</div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title">可来时段</div>
+          <div v-if="!d.opens?.length" class="empty">暂未开放</div>
+          <div v-else class="chips">
+            <div v-for="o in d.opens" :key="o.id" class="chip open">
+              <div class="chip-main">
+                <b>{{ o.range }}</b>
+                <span v-if="o.note" class="muted">{{ o.note }}</span>
+              </div>
+              <div class="chip-acts">
+                <el-button size="small" type="primary" plain @click="openCreateVisit(d, o)">登记到岗</el-button>
+                <el-button v-if="data?.canManage" size="small" text type="danger" @click="removeOpen(o)">删除</el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title">到岗名单</div>
+          <div v-if="!d.visits?.length" class="empty">暂无登记</div>
+          <div v-else class="chips">
+            <div v-for="v in d.visits" :key="v.id" class="chip visit" :class="{ mine: v.mine }">
+              <div class="chip-main">
+                <b>{{ v.userName }}</b>
+                <span>{{ v.range }}</span>
+                <span v-if="v.departmentName" class="muted">{{ v.departmentName }}</span>
+                <span v-if="v.note" class="muted">{{ v.note }}</span>
+              </div>
+              <el-button v-if="v.mine || data?.canManage" size="small" text type="danger" @click="cancelVisit(v)">取消</el-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <el-dialog v-model="openDlg" title="开放可来时段" width="min(92vw, 420px)" destroy-on-close>
+      <el-form label-position="top">
+        <el-form-item label="日期">
+          <el-select v-model="openForm.date" class="full">
+            <el-option v-for="d in data?.days || []" :key="d.date" :label="d.label" :value="d.date" />
+          </el-select>
+        </el-form-item>
+        <div class="row2">
+          <el-form-item label="开始">
+            <el-time-select v-model="openForm.start" start="08:00" step="00:30" end="22:00" placeholder="开始" />
+          </el-form-item>
+          <el-form-item label="结束">
+            <el-time-select v-model="openForm.end" start="08:30" step="00:30" end="22:30" placeholder="结束" />
+          </el-form-item>
+        </div>
+        <el-form-item label="备注（可选）">
+          <el-input v-model="openForm.note" placeholder="如：上午可来公司" maxlength="200" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="openDlg = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitOpen">开放</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="visitDlg" title="登记到岗时间" width="min(92vw, 420px)" destroy-on-close>
+      <el-form label-position="top">
+        <el-form-item label="日期">
+          <el-input :model-value="visitForm.label" disabled />
+        </el-form-item>
+        <el-form-item label="落在开放窗">
+          <el-input :model-value="visitForm.openRange" disabled />
+        </el-form-item>
+        <div class="row2">
+          <el-form-item label="我来的开始">
+            <el-time-select
+              v-model="visitForm.start"
+              :start="visitForm.openStart"
+              step="00:30"
+              :end="visitForm.openEnd"
+              placeholder="开始"
+            />
+          </el-form-item>
+          <el-form-item label="结束">
+            <el-time-select
+              v-model="visitForm.end"
+              :start="visitForm.openStart"
+              step="00:30"
+              :end="visitForm.openEnd"
+              placeholder="结束"
+            />
+          </el-form-item>
+        </div>
+        <el-form-item label="备注（可选）">
+          <el-input v-model="visitForm.note" placeholder="如：下午对项目" maxlength="200" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="visitDlg = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitVisit">登记</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { officeVisitsApi } from '../api';
+
+const loading = ref(false);
+const saving = ref(false);
+const data = ref<any>(null);
+
+const openDlg = ref(false);
+const openForm = reactive({ date: '', start: '10:00', end: '12:00', note: '' });
+
+const visitDlg = ref(false);
+const visitForm = reactive({
+  date: '',
+  label: '',
+  openSlotId: '',
+  openRange: '',
+  openStart: '09:00',
+  openEnd: '18:00',
+  start: '10:00',
+  end: '12:00',
+  note: '',
+});
+
+async function load() {
+  loading.value = true;
+  try {
+    data.value = await officeVisitsApi.week();
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '加载失败');
+  } finally {
+    loading.value = false;
+  }
+}
+
+function openCreateOpen() {
+  openForm.date = data.value?.today || data.value?.days?.[0]?.date || '';
+  openForm.start = '10:00';
+  openForm.end = '12:00';
+  openForm.note = '';
+  openDlg.value = true;
+}
+
+async function submitOpen() {
+  if (!openForm.date || !openForm.start || !openForm.end) return ElMessage.warning('请完整填写时段');
+  saving.value = true;
+  try {
+    await officeVisitsApi.createOpen({
+      date: openForm.date,
+      startMin: openForm.start,
+      endMin: openForm.end,
+      note: openForm.note,
+    });
+    ElMessage.success('已开放');
+    openDlg.value = false;
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '开放失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function removeOpen(o: any) {
+  try {
+    await ElMessageBox.confirm(`删除开放时段 ${o.range}？已有登记不会自动取消。`, '确认删除', { type: 'warning' });
+  } catch {
+    return;
+  }
+  try {
+    await officeVisitsApi.deleteOpen(o.id);
+    ElMessage.success('已删除');
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '删除失败');
+  }
+}
+
+function openCreateVisit(day: any, open: any) {
+  visitForm.date = day.date;
+  visitForm.label = day.label;
+  visitForm.openSlotId = open.id;
+  visitForm.openRange = open.range;
+  visitForm.openStart = open.range?.split('-')?.[0] || '09:00';
+  visitForm.openEnd = open.range?.split('-')?.[1] || '18:00';
+  visitForm.start = visitForm.openStart;
+  visitForm.end = visitForm.openEnd;
+  visitForm.note = '';
+  visitDlg.value = true;
+}
+
+async function submitVisit() {
+  if (!visitForm.start || !visitForm.end) return ElMessage.warning('请选择到岗时段');
+  saving.value = true;
+  try {
+    await officeVisitsApi.create({
+      date: visitForm.date,
+      startMin: visitForm.start,
+      endMin: visitForm.end,
+      note: visitForm.note,
+      openSlotId: visitForm.openSlotId,
+    });
+    ElMessage.success('已登记到岗');
+    visitDlg.value = false;
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '登记失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function cancelVisit(v: any) {
+  try {
+    await ElMessageBox.confirm(`取消 ${v.userName} 的到岗登记（${v.range}）？`, '确认取消', { type: 'warning' });
+  } catch {
+    return;
+  }
+  try {
+    await officeVisitsApi.cancel(v.id);
+    ElMessage.success('已取消');
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '取消失败');
+  }
+}
+
+onMounted(load);
+</script>
+
+<style scoped>
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.tip {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 640px;
+}
+.head-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0 14px;
+  font-size: 13px;
+  color: #606266;
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.day-card {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  padding: 12px;
+  background: #fff;
+}
+.day-card.today {
+  border-color: var(--el-color-success);
+  box-shadow: 0 0 0 1px var(--el-color-success-light-7);
+}
+.day-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.day-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sec {
+  margin-top: 8px;
+}
+.sec-title {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 6px;
+}
+.empty {
+  font-size: 13px;
+  color: #c0c4cc;
+  padding: 4px 0;
+}
+.chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f5f7fa;
+}
+.chip.open {
+  background: #f0f9eb;
+}
+.chip.visit.mine {
+  background: #ecf5ff;
+}
+.chip-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: baseline;
+  font-size: 13px;
+  min-width: 0;
+}
+.chip-acts {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.row2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.full {
+  width: 100%;
+}
+.muted {
+  color: #909399;
+}
+</style>

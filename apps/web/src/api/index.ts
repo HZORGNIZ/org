@@ -1365,3 +1365,14 @@ export const aiMgmtApi = {
     api.put<any>('/ai-mgmt/groups/alias', data),
   deleteGroup: (id: string) => api.del(`/ai-mgmt/groups/${id}`),
 };
+
+// ---------- 到岗预约（近 7 天开放可来 + 成员登记） ----------
+export const officeVisitsApi = {
+  week: (from?: string) => api.get<any>('/office-visits/week', from ? { from } : undefined),
+  createOpen: (data: { date: string; startMin: number | string; endMin: number | string; note?: string }) =>
+    api.post<any>('/office-visits/opens', data),
+  deleteOpen: (id: string) => api.del(`/office-visits/opens/${id}`),
+  create: (data: { date: string; startMin: number | string; endMin: number | string; note?: string; openSlotId?: string }) =>
+    api.post<any>('/office-visits', data),
+  cancel: (id: string) => api.post<any>(`/office-visits/${id}/cancel`, {}),
+};

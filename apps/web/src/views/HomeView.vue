@@ -888,6 +888,7 @@ const quickGroups = computed(() => [
       { label: '任务看板', icon: 'Grid', path: '/tasks?tab=board', color: '#428bff', bg: '#ecf5ff' },
       { label: '写日报', icon: 'Document', path: '/reports?tab=daily', color: '#67c23a', bg: '#f0f9eb' },
       { label: '会议活动', icon: 'ChatDotSquare', path: '/meetings', color: '#1b4fa8', bg: '#ecf5ff' },
+      { label: '到岗预约', icon: 'Calendar', path: '/office-visits', color: '#67c23a', bg: '#f0f9eb' },
     ],
   },
   {
