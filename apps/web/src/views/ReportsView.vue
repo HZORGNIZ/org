@@ -158,7 +158,7 @@
             <el-radio-button value="plan">我的计划</el-radio-button>
             <el-radio-button value="self">我的自评</el-radio-button>
             <el-radio-button v-if="showReviewTab" value="review">
-              待我审核<template v-if="reviewPending || winReqPending">（{{ [reviewPending ? `${reviewPending} 待复核` : '', winReqPending ? `${winReqPending} 补写申请` : ''].filter(Boolean).join(' · ') }}）</template>
+              待我审核<template v-if="reviewPending || winReqPending">（{{ [reviewPending ? `${reviewPending} 待复核` : '', winReqPending ? `${winReqPending} 历史补写` : ''].filter(Boolean).join(' · ') }}）</template>
             </el-radio-button>
             <el-radio-button value="rank">排行榜</el-radio-button>
           </el-radio-group>
@@ -168,41 +168,8 @@
         <PbcReviewPanel v-if="pbcView === 'review'" @reviewed="onReviewDone" />
         <PbcRanking v-else-if="pbcView === 'rank'" :month="pbcMonth" />
 
-        <!-- 我的计划：填写事项与分值（合计 100），保存即提交审批 -->
+        <!-- 我的计划：填写事项与分值（合计 100），保存即提交审批；任意月份可填，无窗口期限制 -->
         <template v-else-if="pbcView === 'plan'">
-          <el-alert
-            v-if="!pbcLocked && !planWindowOpen"
-            class="pbc-lock-alert"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="当前不在本月计划填写时间窗口"
-          >
-            <div class="pbc-window-req">
-              <div class="muted">{{ planWindowHint || '当月计划需在 1~10 号填写/提交；历史月份可随时补录（管理员不受限）' }}</div>
-              <div class="pbc-window-req-row">
-                <template v-if="planWindowRequest?.status === 'PENDING'">
-                  <el-tag size="small" type="warning" effect="plain">
-                    补写申请审批中（{{ dayjs(planWindowRequest.createdAt).format('MM-DD HH:mm') }} 提交）
-                  </el-tag>
-                  <span class="muted">已通知上级审批，批准后即可填写该月计划。</span>
-                </template>
-                <template v-else-if="planWindowRequest?.status === 'REJECTED'">
-                  <el-tag size="small" type="danger" effect="plain">补写申请已被{{ planWindowRequest.approverName || '上级' }}驳回</el-tag>
-                  <span v-if="planWindowRequest.comment" class="muted">驳回意见：{{ planWindowRequest.comment }}</span>
-                </template>
-                <el-button
-                  v-if="planWindowRequest?.status !== 'PENDING' && planWindowRequest?.status !== 'APPROVED'"
-                  size="small"
-                  type="primary"
-                  plain
-                  @click="applyWindowExemption"
-                >
-                  {{ planWindowRequest?.status === 'REJECTED' ? '修改理由重新申请' : '向上级申请补写' }}
-                </el-button>
-              </div>
-            </div>
-          </el-alert>
           <el-alert v-if="planEditable" class="pbc-guide" type="info" :closable="false" show-icon title="填写要求">
             <ol class="pbc-guide-list">
               <li>每一条内容具体、可衡量、可达到、可展示；</li>
@@ -579,7 +546,7 @@
         </el-select>
         <el-button text type="primary" size="small" :loading="pbcTeamLoading" @click="loadPbcTeam">刷新</el-button>
         <el-button v-if="showReviewTab" text type="warning" size="small" @click="goReview">
-          待我审核{{ reviewPending || winReqPending ? `（${[reviewPending ? `${reviewPending} 待复核` : '', winReqPending ? `${winReqPending} 补写申请` : ''].filter(Boolean).join(' · ')}）` : '' }}
+          待我审核{{ reviewPending || winReqPending ? `（${[reviewPending ? `${reviewPending} 待复核` : '', winReqPending ? `${winReqPending} 历史补写` : ''].filter(Boolean).join(' · ')}）` : '' }}
         </el-button>
       </div>
       <div class="pbc-team-kpi">
@@ -618,12 +585,6 @@
         <el-table-column label="分解" width="88" :sort-by="(r: any) => (r.decomposed ? 1 : 0)" sortable>
           <template #default="{ row }">
             <el-tag v-if="row.hasPbc" :type="row.decomposed ? 'success' : 'info'" size="small" effect="plain">{{ row.decomposed ? '已分解' : '未分解' }}</el-tag>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="合计分" width="88">
-          <template #default="{ row }">
-            <el-tag v-if="row.hasPbc" :type="row.total === 100 ? 'success' : 'warning'" size="small">{{ row.total }}</el-tag>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
@@ -1174,11 +1135,6 @@ const selectedLeaderId = ref<string | null>(null);
 const selfSaving = ref(false);
 /** 自评区表列（逐条自评分/理由）是否展示：可自评或已进考核 */
 const showSelfCols = computed(() => canSelfReview.value || reviewStatus.value !== 'NOT_STARTED');
-// ---- 时间窗口（固定 PBC 节奏） ----
-const planWindowOpen = ref(true);
-const planWindowHint = ref('');
-/** 我的计划补写申请（错过 1~10 号窗口后向上级申请）：null=未申请 */
-const planWindowRequest = ref<{ id: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; reason: string; approverName: string | null; comment: string | null; decidedAt: string | null; createdAt: string } | null>(null);
 const selfReviewWindowOpen = ref(true);
 const selfReviewWindow = ref('');
 /** 考核结果的补充信息（自评提交/复核定稿时间、打分上级、撤销留痕） */
@@ -1186,8 +1142,8 @@ const selfAt = ref<string | null>(null);
 const leaderAt = ref<string | null>(null);
 const pbcLeaderName = ref<string | null>(null);
 const lastRevoke = ref<{ at: string; byName: string; note: string | null } | null>(null);
-/** 计划可编辑：未被审批锁定 且 处于计划填写窗口（当月 1~10 号/管理员；历史月不限） */
-const planEditable = computed(() => !pbcLocked.value && planWindowOpen.value);
+/** 计划可编辑：未被审批锁定即可；填写窗口期已取消，任意月份可填 */
+const planEditable = computed(() => !pbcLocked.value);
 /** 我的 PBC 视图切换：我的计划 / 我的自评 / 待我审核 / 排行榜 */
 type PbcViewKey = 'plan' | 'self' | 'review' | 'rank';
 function normPbcView(v: any): PbcViewKey {
@@ -1195,9 +1151,9 @@ function normPbcView(v: any): PbcViewKey {
   return (['plan', 'self', 'review', 'rank'] as string[]).includes(s) ? (s as PbcViewKey) : 'plan';
 }
 const pbcView = ref<PbcViewKey>(normPbcView(route.query.view));
-/** 「待我审核」页签：ADMIN 恒显示；其他人有待审核任务或待审批补写申请时显示 */
+/** 「待我审核」页签：ADMIN 恒显示；其他人有待审核任务时显示 */
 const reviewPending = ref(0);
-/** 待我审批的 PBC 计划补写申请数（成员错过 1~10 号窗口后提交） */
+/** 历史补写申请待审数（窗口期已取消，仅消化旧 PENDING） */
 const winReqPending = ref(0);
 const showReviewTab = computed(() => auth.isAdmin || reviewPending.value > 0 || winReqPending.value > 0);
 
@@ -1268,10 +1224,7 @@ async function loadPbc() {
     // 考核轴（自评不限时间：只要有计划且未定稿就可编辑）
     reviewStatus.value = r.reviewStatus ?? 'NOT_STARTED';
     canSelfReview.value = (r as any).selfReviewEditable === undefined ? !!r.canSelfReview : !!(r as any).selfReviewEditable;
-    // 时间窗口标志（缺省视为开放，兼容旧后端；自评窗口仅作参考提示）
-    planWindowOpen.value = (r as any).planWindowOpen !== false;
-    planWindowHint.value = (r as any).planWindowHint ?? '';
-    planWindowRequest.value = ((r as any).planWindowRequest as typeof planWindowRequest.value) ?? null;
+    // 填写窗口期已取消；自评窗口字段仅作兼容保留
     selfReviewWindowOpen.value = (r as any).selfReviewWindowOpen !== false;
     selfReviewWindow.value = (r as any).selfReviewWindow ?? '';
     selfSummary.value = r.selfSummary ?? '';
@@ -1377,29 +1330,6 @@ async function savePbc() {
     reviewStatus.value = 'NOT_STARTED';
   } finally {
     pbcSaving.value = false;
-  }
-}
-
-/** 向上级申请补写 PBC 计划：错过 1~10 号窗口后填写理由提交，批准后该月窗口放行 */
-async function applyWindowExemption() {
-  try {
-    const { value } = await ElMessageBox.prompt(
-      `向你的上级申请补写 ${pbcMonth.value} 的月度 PBC 计划，批准后即可填写提交（仍需正常审批）。请说明原因：`,
-      '申请补写 PBC 计划',
-      {
-        type: 'info',
-        confirmButtonText: '提交申请',
-        cancelButtonText: '取消',
-        inputPlaceholder: '例如：月初出差/请假，错过了 1~10 号填写窗口',
-        inputValue: planWindowRequest.value?.status === 'REJECTED' ? planWindowRequest.value.reason : '',
-        inputValidator: (v: string) => (String(v ?? '').trim().length >= 5 ? true : '请至少写 5 个字的申请理由'),
-      },
-    );
-    await pbcApi.requestWindow(pbcMonth.value, String(value ?? '').trim());
-    ElMessage.success('补写申请已提交，已通知上级审批');
-    await loadPbc();
-  } catch {
-    /* 用户取消 */
   }
 }
 

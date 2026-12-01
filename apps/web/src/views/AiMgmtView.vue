@@ -155,12 +155,45 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="createVisible" title="新增 AI 提醒群" width="min(92vw, 440px)">
+    <el-dialog v-model="createVisible" title="新增 AI 提醒群" width="min(92vw, 480px)" @closed="resetCreateForm">
       <el-form label-position="top" size="default">
-        <el-form-item label="钉钉群名（将自动解析）">
-          <el-input v-model="createForm.groupName" placeholder="与钉钉内群名一致" />
+        <el-form-item label="关联钉钉群" required>
+          <div class="group-resolve">
+            <el-input
+              v-model="createForm.groupName"
+              placeholder="填写钉钉群名称（与钉钉内一致）"
+              clearable
+              :disabled="!!createForm.conversationId"
+            >
+              <template #append>
+                <el-button :loading="resolving" :disabled="!!createForm.conversationId" @click="resolveCreateGroup">
+                  验证并关联
+                </el-button>
+              </template>
+            </el-input>
+          </div>
+          <div v-if="createForm.conversationId" class="muted group-hint">
+            已关联：{{ createForm.groupName }}
+            <el-link type="danger" :underline="false" @click="unlinkCreateGroup">取消关联</el-link>
+          </div>
+          <div v-else class="muted group-hint">先填写群名并验证，唯一命中后才可关联；请确认 dws 账号已在该群</div>
         </el-form-item>
-        <el-form-item label="别名（必填，口语化）">
+        <el-form-item label="连通性测试" required>
+          <div class="probe-row">
+            <el-button
+              type="success"
+              plain
+              :loading="probing"
+              :disabled="!createForm.conversationId || createForm.probed"
+              @click="probeCreateGroup"
+            >
+              {{ createForm.probed ? '已调通' : '发送测试消息' }}
+            </el-button>
+            <el-tag v-if="createForm.probed" size="small" type="success" effect="plain">群内应已收到测试消息</el-tag>
+            <span v-else class="muted">验证关联后点此发一条测试，确认能调通再保存</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="别名（必填，口语化）" required>
           <el-input v-model="createForm.alias" placeholder="如：公司大群" />
         </el-form-item>
         <el-form-item label="备注">
@@ -169,7 +202,14 @@
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="createGroup">保存</el-button>
+        <el-button
+          type="primary"
+          :loading="creating"
+          :disabled="!createForm.conversationId || !createForm.probed"
+          @click="createGroup"
+        >
+          保存
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -192,7 +232,15 @@ const runningId = ref('');
 
 const createVisible = ref(false);
 const creating = ref(false);
-const createForm = reactive({ groupName: '', alias: '', note: '' });
+const resolving = ref(false);
+const probing = ref(false);
+const createForm = reactive({
+  groupName: '',
+  conversationId: '',
+  alias: '',
+  note: '',
+  probed: false,
+});
 
 const groupOptions = computed(() => groups.value || []);
 
@@ -300,32 +348,94 @@ async function runJob(job: any) {
   }
 }
 
-function openCreateGroup() {
+function resetCreateForm() {
   createForm.groupName = '';
+  createForm.conversationId = '';
   createForm.alias = '';
   createForm.note = '';
+  createForm.probed = false;
+}
+
+function openCreateGroup() {
+  resetCreateForm();
   createVisible.value = true;
 }
 
-async function createGroup() {
-  if (!createForm.alias.trim()) {
-    ElMessage.warning('请填写别名');
+function unlinkCreateGroup() {
+  createForm.conversationId = '';
+  createForm.probed = false;
+}
+
+async function resolveCreateGroup() {
+  const name = createForm.groupName.trim();
+  if (!name) {
+    ElMessage.warning('请先填写钉钉群名称');
     return;
   }
-  if (!createForm.groupName.trim()) {
-    ElMessage.warning('请填写钉钉群名');
+  resolving.value = true;
+  try {
+    const r = await aiMgmtApi.resolveGroup(name);
+    createForm.conversationId = r.conversationId;
+    createForm.groupName = r.name || name;
+    createForm.probed = false;
+    ElMessage.success(`已关联钉钉群：${createForm.groupName}`);
+  } catch (e: any) {
+    createForm.conversationId = '';
+    createForm.probed = false;
+    ElMessage.error(e?.response?.data?.message || '群校验失败');
+  } finally {
+    resolving.value = false;
+  }
+}
+
+async function probeCreateGroup() {
+  if (!createForm.conversationId) {
+    ElMessage.warning('请先验证并关联钉钉群');
+    return;
+  }
+  probing.value = true;
+  try {
+    await aiMgmtApi.probeGroup({
+      conversationId: createForm.conversationId,
+      displayName: createForm.groupName,
+    });
+    createForm.probed = true;
+    ElMessage.success('测试消息已发出，请到群内确认收到');
+  } catch (e: any) {
+    createForm.probed = false;
+    ElMessage.error(e?.response?.data?.message || '连通性测试失败');
+  } finally {
+    probing.value = false;
+  }
+}
+
+async function createGroup() {
+  if (!createForm.conversationId) {
+    ElMessage.warning('请先验证并关联钉钉群');
+    return;
+  }
+  if (!createForm.probed) {
+    ElMessage.warning('请先发送测试消息，确认能调通');
+    return;
+  }
+  if (!createForm.alias.trim()) {
+    ElMessage.warning('请填写别名');
     return;
   }
   creating.value = true;
   try {
     await aiMgmtApi.createGroup({
+      conversationId: createForm.conversationId,
       groupName: createForm.groupName.trim(),
       alias: createForm.alias.trim(),
       note: createForm.note.trim() || undefined,
+      probed: true,
     });
     ElMessage.success('已新增提醒群');
     createVisible.value = false;
     await loadGroups();
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '保存失败');
   } finally {
     creating.value = false;
   }
@@ -430,5 +540,19 @@ onMounted(reload);
 }
 .used-tag {
   margin-right: 4px;
+}
+.group-resolve {
+  width: 100%;
+}
+.group-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.probe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 </style>

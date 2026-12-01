@@ -26,10 +26,10 @@
       </div>
     </div>
 
-    <!-- 计划补写申请审批：成员错过 1~10 号填写窗口后提交的申请，批准后 TA 该月即可补写计划 -->
+    <!-- 历史补写申请（窗口期已取消；仅消化此前 PENDING 的申请） -->
     <div v-if="winReqs.length" class="rv-winreq">
       <div class="rv-winreq-title">
-        <span>计划补写申请（错过 1~10 号填写窗口的成员）</span>
+        <span>历史计划补写申请（填写窗口期已取消，此处仅处理旧申请）</span>
         <el-button text type="primary" size="small" :loading="winLoading" @click="loadWinReqs">刷新</el-button>
       </div>
       <el-table :data="winReqs" size="small">

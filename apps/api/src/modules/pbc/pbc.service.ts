@@ -136,10 +136,9 @@ export class PbcService {
     const planReady = status === 'SUBMITTED' || status === 'APPROVED';
     const user = (await this.prisma.user.findUnique({ where: { id: userId }, select: this.ownerSelect() })) as unknown as OwnerLite | null;
     const leaderOptions = await this.leaderOptions(userId);
-    // ---- 时间窗口（固定 PBC 节奏：计划=当月1~10号；自评=月末3天~次月5号；ADMIN 豁免） ----
+    // ---- 时间窗口：填写窗口期已取消，任意月份均可填计划/自评；字段保留兼容前端 ----
     const winAdmin = user?.role === 'ADMIN';
-    const winExempt = await this.approvedWindowExemption(userId, m);
-    const planWin = this.planWindow(m, winAdmin, winExempt);
+    const planWin = this.planWindow(m, winAdmin, true);
     const selfWin = this.selfReviewWindow(m, winAdmin);
     const defaultLeaderId = await this.resolveDefaultLeaderId(userId);
     // 补写申请（错过窗口后向上级申请；供前端展示申请状态与入口）
@@ -275,11 +274,7 @@ export class PbcService {
       const approver = existing.approvedById ? await this.userName(existing.approvedById) : null;
       throw new BadRequestException(`该月 PBC 已由${approver ? `「${approver}」` : '负责人'}审批通过并锁定，如需修改请让对方「允许修改」`);
     }
-    // 计划填写窗口：只能在当月 1~10 号填写/提交本月计划（ADMIN 豁免；上级批准补写申请后同样放行）
-    const planActor = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
-    const exempt = await this.approvedWindowExemption(userId, m);
-    const pw = this.planWindow(m, planActor?.role === 'ADMIN', exempt);
-    if (!pw.open) throw new BadRequestException(pw.hint);
+    // 计划填写窗口期已取消：任意月份、任意日期均可填写/提交（仍受审批锁定约束）
     const cleaned: PbcItem[] = items
       .map((it) => ({ content: String(it?.content ?? '').trim(), score: Number(it?.score ?? 0) }))
       .filter((it) => it.content);
@@ -1144,19 +1139,11 @@ export class PbcService {
   }
 
   /**
-   * 计划填写窗口：当月计划仅在该月 1~10 号可填写/提交（ADMIN 豁免）。
-   * 历史月份（早于本月）不受限制——允许补填/补交，配合「历史月也能补自评」。
-   * approved=true 表示该成员该月有已批准的补写申请（错过窗口后经上级批准），同样放行。
+   * 计划填写窗口：已取消日期限制，任意月份均可填写/提交。
+   * 保留方法签名与返回值，兼容旧前端字段 planWindowOpen / planWindowHint。
    */
-  private planWindow(m: string, isAdmin: boolean, approved = false): { open: boolean; hint: string } {
-    if (isAdmin || approved) return { open: true, hint: '' };
-    const t = this.beijingToday();
-    const mp = this.monthParts(m);
-    // 早于本月 → 历史月，随时可补
-    if (t.y * 12 + t.mo > mp.y * 12 + mp.mo) return { open: true, hint: '' };
-    const open = t.y === mp.y && t.mo === mp.mo && t.d <= 10;
-    const hint = `当月 PBC 计划只能在 ${mp.y} 年 ${mp.mo} 月的 1~10 号填写/提交；更早的历史月份可随时补录（管理员不受限，错过窗口可向上级申请补写）`;
-    return { open, hint };
+  private planWindow(_m: string, _isAdmin: boolean, _approved = false): { open: boolean; hint: string } {
+    return { open: true, hint: '' };
   }
 
   /** 该成员该月是否存在「已批准」的补写申请（放行计划填写窗口） */

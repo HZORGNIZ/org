@@ -35,9 +35,23 @@ export class AiMgmtController {
     return this.aiMgmt.listGroups();
   }
 
-  /** 新增纯 AI 提醒群（群名 resolve 或直接 conversationId） */
+  /** 按群名验证钉钉群（唯一命中才返回 conversationId） */
+  @Post('groups/resolve')
+  resolveGroup(@Body() body: { name?: string }) {
+    return this.aiMgmt.resolveGroup(String(body?.name || ''));
+  }
+
+  /** 向已关联群发测试消息，确认能调通 */
+  @Post('groups/probe')
+  probeGroup(@Body() body: { conversationId?: string; displayName?: string }) {
+    return this.aiMgmt.probeGroup(String(body?.conversationId || ''), body?.displayName);
+  }
+
+  /** 新增纯 AI 提醒群（须已验证关联 + 连通性探测通过） */
   @Post('groups')
-  createGroup(@Body() body: { conversationId?: string; groupName?: string; alias: string; note?: string }) {
+  createGroup(
+    @Body() body: { conversationId?: string; groupName?: string; alias: string; note?: string; probed?: boolean },
+  ) {
     return this.aiMgmt.createGroup(body || ({} as any));
   }
 

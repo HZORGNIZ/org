@@ -1328,8 +1328,18 @@ export const aiMgmtApi = {
   updateJob: (id: string, data: any) => api.patch<any>(`/ai-mgmt/jobs/${id}`, data),
   runJob: (id: string) => api.post<any>(`/ai-mgmt/jobs/${id}/run`, {}),
   groups: () => api.get<any>('/ai-mgmt/groups'),
-  createGroup: (data: { groupName?: string; conversationId?: string; alias: string; note?: string }) =>
-    api.post<any>('/ai-mgmt/groups', data),
+  /** 按群名验证钉钉群（唯一命中才返回 conversationId） */
+  resolveGroup: (name: string) => api.post<{ conversationId: string; name: string }>('/ai-mgmt/groups/resolve', { name }),
+  /** 向已关联群发测试消息，确认能调通 */
+  probeGroup: (data: { conversationId: string; displayName?: string }) =>
+    api.post<{ ok: boolean; conversationId: string }>('/ai-mgmt/groups/probe', data),
+  createGroup: (data: {
+    groupName?: string;
+    conversationId?: string;
+    alias: string;
+    note?: string;
+    probed?: boolean;
+  }) => api.post<any>('/ai-mgmt/groups', data),
   updateGroup: (id: string, data: { alias?: string; note?: string | null; displayName?: string }) =>
     api.patch<any>(`/ai-mgmt/groups/${id}`, data),
   upsertAlias: (data: { conversationId: string; alias: string; displayName?: string }) =>
