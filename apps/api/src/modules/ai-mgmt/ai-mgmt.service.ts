@@ -321,20 +321,28 @@ export class AiMgmtService {
     }
   }
 
-  /** 聚合提醒群：AiNotifyGroup ∪ 项目绑定 ∪ 部门会议群 ∪ 工时排名已选 */
+  /**
+   * 聚合提醒群（全量，不截断）：
+   * AiNotifyGroup ∪ 项目绑定（含存档）∪ 部门会议群 ∪ 公司会议默认群 ∪ 工时排名已选 ∪ 消息收件箱已知群
+   */
   async listGroups() {
-    const [stored, projects, depts, rankIds] = await Promise.all([
+    const [stored, projects, depts, rankIds, inboxGroups, companySetting] = await Promise.all([
       this.prisma.aiNotifyGroup.findMany({ orderBy: { alias: 'asc' } }),
       this.prisma.project.findMany({
-        where: { dingtalkConversationId: { not: null }, archived: false },
+        where: { dingtalkConversationId: { not: null }, deletedAt: null },
         select: { id: true, name: true, dingtalkConversationId: true, dingtalkGroupName: true },
-        take: 500,
       }),
       this.prisma.department.findMany({
         where: { meetingGroupConversationId: { not: null } },
         select: { id: true, name: true, meetingGroupConversationId: true, meetingGroupName: true },
       }),
       this.workRank.loadGroupIds(),
+      this.prisma.messageInbox.groupBy({
+        by: ['conversationId', 'conversationName'],
+        where: { conversationId: { not: null } },
+        _max: { receivedAt: true },
+      }),
+      this.prisma.setting.findUnique({ where: { key: 'meeting.group.company' } }),
     ]);
 
     const byCid = new Map<
@@ -386,21 +394,38 @@ export class AiMgmtService {
       return row;
     };
 
+    // 消息收件箱：机器人/抓取已见过的群（补全「未绑项目」的群）
+    for (const g of inboxGroups) {
+      const cid = g.conversationId;
+      if (!cid) continue;
+      const row = ensure(cid, g.conversationName || cid, 'inbox');
+      if (!row.usedBy.includes('群消息')) row.usedBy.push('群消息');
+    }
+
     for (const p of projects) {
       const cid = p.dingtalkConversationId!;
       const row = ensure(cid, p.dingtalkGroupName || p.name, 'project');
       row.projectNames.push(p.name);
       if (!row.usedBy.includes('项目进展/小结')) row.usedBy.push('项目进展/小结');
+      // 已绑项目的来源优先标为 project（覆盖纯 inbox）
+      if (row.source === 'inbox' || row.source === 'manual') row.source = 'project';
     }
     for (const d of depts) {
       const cid = d.meetingGroupConversationId!;
       const row = ensure(cid, d.meetingGroupName || d.name, 'department');
       row.departmentNames.push(d.name);
       if (!row.usedBy.includes('部门会议')) row.usedBy.push('部门会议');
+      if (row.source === 'inbox') row.source = 'department';
     }
     for (const cid of rankIds) {
       const row = ensure(cid, cid, 'work_rank');
       if (!row.usedBy.includes('工时排名')) row.usedBy.push('工时排名');
+    }
+
+    const company = companySetting?.value as { conversationId?: string; name?: string } | null;
+    if (company?.conversationId) {
+      const row = ensure(company.conversationId, company.name || company.conversationId, 'company');
+      if (!row.usedBy.includes('公司会议')) row.usedBy.push('公司会议');
     }
 
     const groups = [...byCid.values()].sort((a, b) =>

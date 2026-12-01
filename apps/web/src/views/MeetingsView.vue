@@ -566,9 +566,78 @@
           </el-form-item>
         </div>
         <el-form-item label="参会人员">
-          <el-select v-model="form.participantIds" multiple filterable placeholder="选择参会人（按层级自动带出，可增减）" class="full">
-            <el-option v-for="u in users" :key="u.id" :label="`${u.name}${u.department?.name ? ' · ' + u.department.name : ''}`" :value="u.id" />
-          </el-select>
+          <div class="part-pull">
+            <div class="part-row">
+              <span class="part-lab">按部门</span>
+              <el-select v-model="pull.deptIds" multiple filterable collapse-tags collapse-tags-tooltip clearable placeholder="选择部门（可多选）" class="part-sel">
+                <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+              </el-select>
+              <el-button size="small" type="primary" plain :loading="pulling === 'dept'" :disabled="!pull.deptIds.length" @click="pullParticipants('dept')">加入</el-button>
+            </div>
+            <div class="part-row">
+              <span class="part-lab">按项目</span>
+              <el-select v-model="pull.projectIds" multiple filterable collapse-tags collapse-tags-tooltip clearable placeholder="选择项目（可多选）" class="part-sel">
+                <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
+              </el-select>
+              <el-button size="small" type="primary" plain :loading="pulling === 'project'" :disabled="!pull.projectIds.length" @click="pullParticipants('project')">加入</el-button>
+            </div>
+            <div class="part-row">
+              <span class="part-lab">钉钉群</span>
+              <el-select
+                v-model="pull.groupIds"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                clearable
+                placeholder="从项目群/提醒群拉人（可多选）"
+                class="part-sel"
+                :loading="groupsLoading"
+                @visible-change="(open: boolean) => open && refreshGroups()"
+              >
+                <el-option v-for="g in groups" :key="g.conversationId" :label="g.groupName" :value="g.conversationId" />
+              </el-select>
+              <el-button size="small" type="primary" plain :loading="pulling === 'group'" :disabled="!pull.groupIds.length" @click="pullParticipants('group')">加入</el-button>
+            </div>
+            <div class="part-row">
+              <span class="part-lab">按个人</span>
+              <el-select v-model="pull.userIds" multiple filterable collapse-tags collapse-tags-tooltip clearable placeholder="补充单人（可多选）" class="part-sel">
+                <el-option
+                  v-for="u in activeUsers"
+                  :key="u.id"
+                  :label="`${u.name}${u.department?.name ? ' · ' + u.department.name : ''}`"
+                  :value="u.id"
+                />
+              </el-select>
+              <el-button size="small" type="primary" plain :disabled="!pull.userIds.length" @click="pullParticipants('user')">加入</el-button>
+            </div>
+            <div class="part-row part-combo">
+              <el-button size="small" type="primary" :loading="!!pulling" @click="pullParticipants('all')">一次性加入上方已选项</el-button>
+              <span class="muted tip">部门 / 项目 / 钉钉群 / 个人可任意组合累加；重复的人会自动去重</span>
+            </div>
+          </div>
+          <div class="part-selected">
+            <div class="part-sel-head">
+              <span>已选 {{ form.participantIds.length }} 人</span>
+              <el-button text size="small" type="danger" :disabled="!form.participantIds.length" @click="form.participantIds = []">清空</el-button>
+            </div>
+            <el-select
+              v-model="form.participantIds"
+              multiple
+              filterable
+              collapse-tags
+              collapse-tags-tooltip
+              placeholder="已选参会人，可继续增减"
+              class="full"
+            >
+              <el-option
+                v-for="u in activeUsers"
+                :key="u.id"
+                :label="`${u.name}${u.department?.name ? ' · ' + u.department.name : ''}`"
+                :value="u.id"
+              />
+            </el-select>
+          </div>
           <div v-if="form.slotId && !form.autoPilot" class="muted tip">该会议来自部门周期周会；首次需要你手动「发布」，之后将自动通知全员</div>
         </el-form-item>
         <el-form-item :label="isActivity ? '活动说明' : '会议内容 / 议题'">
@@ -757,6 +826,71 @@ const departments = ref<any[]>([]);
 const projects = ref<any[]>([]);
 const groups = ref<any[]>([]);
 const groupsLoading = ref(false);
+const activeUsers = computed(() => (users.value || []).filter((u: any) => u.active !== false));
+
+/** 参会人快捷拉取（部门/项目/钉钉群/个人，可组合累加） */
+const pull = ref({
+  deptIds: [] as string[],
+  projectIds: [] as string[],
+  groupIds: [] as string[],
+  userIds: [] as string[],
+});
+const pulling = ref<'dept' | 'project' | 'group' | 'user' | 'all' | ''>('');
+
+async function pullParticipants(kind: 'dept' | 'project' | 'group' | 'user' | 'all') {
+  const payload: {
+    departmentIds?: string[];
+    projectIds?: string[];
+    userIds?: string[];
+    groupConversationIds?: string[];
+  } = {};
+  if (kind === 'dept' || kind === 'all') payload.departmentIds = [...pull.value.deptIds];
+  if (kind === 'project' || kind === 'all') payload.projectIds = [...pull.value.projectIds];
+  if (kind === 'group' || kind === 'all') payload.groupConversationIds = [...pull.value.groupIds];
+  if (kind === 'user' || kind === 'all') payload.userIds = [...pull.value.userIds];
+
+  const has =
+    (payload.departmentIds?.length || 0) +
+      (payload.projectIds?.length || 0) +
+      (payload.groupConversationIds?.length || 0) +
+      (payload.userIds?.length || 0) >
+    0;
+  if (!has) {
+    ElMessage.warning('请先选择要拉取的部门 / 项目 / 钉钉群 / 个人');
+    return;
+  }
+
+  // 纯个人：前端直接合并，免一次请求
+  if (kind === 'user') {
+    const set = new Set(form.value.participantIds || []);
+    for (const id of pull.value.userIds) set.add(id);
+    form.value.participantIds = [...set];
+    pull.value.userIds = [];
+    ElMessage.success(`已加入，当前 ${form.value.participantIds.length} 人`);
+    return;
+  }
+
+  pulling.value = kind;
+  try {
+    const r: any = await meetingsApi.previewParticipants(payload);
+    const set = new Set(form.value.participantIds || []);
+    for (const id of r?.userIds || []) set.add(id);
+    form.value.participantIds = [...set];
+    if (kind === 'dept' || kind === 'all') pull.value.deptIds = [];
+    if (kind === 'project' || kind === 'all') pull.value.projectIds = [];
+    if (kind === 'group' || kind === 'all') pull.value.groupIds = [];
+    if (kind === 'all') pull.value.userIds = [];
+    const extra =
+      Array.isArray(r?.unmatched) && r.unmatched.length
+        ? `；钉钉群未匹配：${r.unmatched.slice(0, 5).join('、')}${r.unmatched.length > 5 ? '…' : ''}`
+        : '';
+    ElMessage.success(`已加入 ${r?.count ?? 0} 人，当前 ${form.value.participantIds.length} 人${extra}`);
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '拉取参会人失败');
+  } finally {
+    pulling.value = '';
+  }
+}
 
 let timer: any = null;
 function debounceLoad() {
@@ -1459,6 +1593,7 @@ async function openCreate(row?: any) {
     defaultRange();
     await onScopeChange();
   }
+  pull.value = { deptIds: [], projectIds: [], groupIds: [], userIds: [] };
   await refreshGroups();
   formVisible.value = true;
 }
@@ -1692,6 +1827,46 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscFocus));
 }
 .type-tabs {
   width: 100%;
+}
+.part-pull {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+  background: #fafbfd;
+}
+.part-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.part-lab {
+  width: 52px;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: #606266;
+}
+.part-sel {
+  flex: 1;
+  min-width: 180px;
+}
+.part-combo .tip {
+  margin: 0;
+}
+.part-selected {
+  width: 100%;
+}
+.part-sel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 13px;
 }
 .kw {
   max-width: 320px;

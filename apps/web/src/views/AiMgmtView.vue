@@ -107,10 +107,13 @@
       <el-tab-pane label="AI 提醒群" name="groups">
         <div class="page-card">
           <div class="grp-toolbar">
-            <div class="muted tip">聚合项目绑定群、部门会议群、工时排名群；可新增纯提醒群并设别名，方便说「推到公司大群」。</div>
+            <div class="muted tip">
+              聚合项目绑定群、部门会议群、公司会议群、工时排名群，以及消息收件箱里已出现过的钉钉群（全量）；可新增纯提醒群并设别名，方便说「推到公司大群」。
+            </div>
             <el-button type="primary" size="small" @click="openCreateGroup">新增提醒群</el-button>
           </div>
-          <el-table :data="groups" v-loading="loadingGroups" size="small" empty-text="暂无关联群">
+          <div class="grp-meta muted">共 {{ groups.length }} 个群</div>
+          <el-table :data="groups" v-loading="loadingGroups" size="small" empty-text="暂无关联群" max-height="70vh">
             <el-table-column label="别名" width="160">
               <template #default="{ row }">
                 <el-input
@@ -155,20 +158,38 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="createVisible" title="新增 AI 提醒群" width="min(92vw, 480px)" @closed="resetCreateForm">
+    <el-dialog v-model="createVisible" title="新增 AI 提醒群" width="min(92vw, 520px)" @closed="resetCreateForm">
       <el-form label-position="top" size="default">
-        <el-form-item label="关联钉钉群" required>
+        <el-form-item label="从已知群选择" required>
+          <el-select
+            v-model="createForm.conversationId"
+            filterable
+            clearable
+            placeholder="搜索钉钉群名 / 别名（全量列表）"
+            class="full"
+            :loading="loadingGroups"
+            @visible-change="(open: boolean) => open && loadGroups()"
+            @change="onPickKnownGroup"
+          >
+            <el-option
+              v-for="g in pickableGroups"
+              :key="g.conversationId"
+              :label="g.alias ? `${g.alias}（${g.displayName}）` : g.displayName"
+              :value="g.conversationId"
+            />
+          </el-select>
+          <div class="muted group-hint">列表与「AI 提醒群」页一致，打开下拉会实时刷新；已入库的群请直接改别名。</div>
+        </el-form-item>
+        <el-form-item label="或手动填写新群名验证">
           <div class="group-resolve">
             <el-input
               v-model="createForm.groupName"
               placeholder="填写钉钉群名称（与钉钉内一致）"
               clearable
-              :disabled="!!createForm.conversationId"
+              :disabled="!!createForm.conversationId && !createForm.manualMode"
             >
               <template #append>
-                <el-button :loading="resolving" :disabled="!!createForm.conversationId" @click="resolveCreateGroup">
-                  验证并关联
-                </el-button>
+                <el-button :loading="resolving" @click="resolveCreateGroup">验证并关联</el-button>
               </template>
             </el-input>
           </div>
@@ -176,7 +197,7 @@
             已关联：{{ createForm.groupName }}
             <el-link type="danger" :underline="false" @click="unlinkCreateGroup">取消关联</el-link>
           </div>
-          <div v-else class="muted group-hint">先填写群名并验证，唯一命中后才可关联；请确认 dws 账号已在该群</div>
+          <div v-else class="muted group-hint">列表里没有时，填写群名并验证；请确认 dws 账号已在该群</div>
         </el-form-item>
         <el-form-item label="别名（必填，口语化）" required>
           <el-input v-model="createForm.alias" placeholder="如：公司大群" />
@@ -218,15 +239,29 @@ const createForm = reactive({
   conversationId: '',
   alias: '',
   note: '',
+  manualMode: false,
 });
 
 const groupOptions = computed(() => groups.value || []);
+/** 新增时优先挑尚未入库（无 id）的群；已入库的仍可选以便确认 */
+const pickableGroups = computed(() => groups.value || []);
 
 function freqLabel(f: string) {
   return f === 'weekly' ? '按周' : f === 'monthly' ? '按月' : f === 'window' ? '检查窗口' : '按日';
 }
 function sourceLabel(s: string) {
-  return ({ manual: '手工登记', project: '项目', department: '部门', work_rank: '工时排名' } as any)[s] || s || '—';
+  return (
+    ({
+      manual: '手工登记',
+      project: '项目',
+      department: '部门',
+      work_rank: '工时排名',
+      inbox: '群消息',
+      company: '公司会议',
+    } as any)[s] ||
+    s ||
+    '—'
+  );
 }
 function presetsFor(job: any) {
   if (job.freq === 'window') return (presets.value || []).filter((p) => p.freq === 'window');
@@ -331,15 +366,29 @@ function resetCreateForm() {
   createForm.conversationId = '';
   createForm.alias = '';
   createForm.note = '';
+  createForm.manualMode = false;
 }
 
 function openCreateGroup() {
   resetCreateForm();
   createVisible.value = true;
+  loadGroups();
 }
 
 function unlinkCreateGroup() {
   createForm.conversationId = '';
+  createForm.manualMode = true;
+}
+
+function onPickKnownGroup(cid: string) {
+  createForm.manualMode = false;
+  if (!cid) {
+    createForm.groupName = '';
+    return;
+  }
+  const g = groups.value.find((x) => x.conversationId === cid);
+  createForm.groupName = g?.displayName || g?.alias || cid;
+  if (g?.alias && !createForm.alias) createForm.alias = g.alias;
 }
 
 async function resolveCreateGroup() {
@@ -349,6 +398,7 @@ async function resolveCreateGroup() {
     return;
   }
   resolving.value = true;
+  createForm.manualMode = true;
   try {
     const r = await aiMgmtApi.resolveGroup(name);
     createForm.conversationId = r.conversationId;
@@ -364,22 +414,28 @@ async function resolveCreateGroup() {
 
 async function createGroup() {
   if (!createForm.conversationId) {
-    ElMessage.warning('请先验证并关联钉钉群');
+    ElMessage.warning('请先从列表选择，或验证并关联钉钉群');
     return;
   }
   if (!createForm.alias.trim()) {
     ElMessage.warning('请填写别名');
     return;
   }
+  const existed = groups.value.find((g) => g.conversationId === createForm.conversationId && g.id);
   creating.value = true;
   try {
-    await aiMgmtApi.createGroup({
-      conversationId: createForm.conversationId,
-      groupName: createForm.groupName.trim(),
-      alias: createForm.alias.trim(),
-      note: createForm.note.trim() || undefined,
-    });
-    ElMessage.success('已新增提醒群');
+    if (existed?.id) {
+      await aiMgmtApi.updateGroup(existed.id, { alias: createForm.alias.trim(), note: createForm.note.trim() || null });
+      ElMessage.success('该群已在库中，已更新别名');
+    } else {
+      await aiMgmtApi.createGroup({
+        conversationId: createForm.conversationId,
+        groupName: createForm.groupName.trim(),
+        alias: createForm.alias.trim(),
+        note: createForm.note.trim() || undefined,
+      });
+      ElMessage.success('已新增提醒群');
+    }
     createVisible.value = false;
     await loadGroups();
   } catch (e: any) {
@@ -478,6 +534,13 @@ onMounted(reload);
   min-width: 240px;
   max-width: 480px;
   flex: 1;
+}
+.full {
+  width: 100%;
+}
+.grp-meta {
+  margin: 0 0 8px;
+  font-size: 12px;
 }
 .grp-toolbar {
   display: flex;

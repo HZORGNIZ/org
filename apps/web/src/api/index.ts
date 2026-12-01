@@ -628,6 +628,19 @@ export const meetingsApi = {
   listTypes: () => api.get<{ types: { code: string; label: string; builtin: boolean }[] }>('/meetings/types'),
   addType: (label: string) => api.post<{ ok: boolean; type: { code: string; label: string; builtin: boolean } }>('/meetings/types', { label }),
   removeType: (code: string) => api.del<{ ok: boolean }>(`/meetings/types/${encodeURIComponent(code)}`),
+  /** 参会人组合预览（部门/项目/个人/钉钉群可叠加） */
+  previewParticipants: (data: {
+    departmentIds?: string[];
+    projectIds?: string[];
+    userIds?: string[];
+    groupConversationIds?: string[];
+  }) =>
+    api.post<{
+      userIds: string[];
+      users: { id: string; name: string; departmentName: string | null }[];
+      unmatched: string[];
+      count: number;
+    }>('/meetings/participants/preview', data),
   /** 关联群配置：{ canManageCompany, company:{conversationId,name}, departments:[{id,name,conversationId,groupName}] } */
   groupConfig: () => api.get<any>('/meetings/group-config'),
   saveCompanyGroup: (data: { conversationId?: string | null; name?: string | null }) => api.put<any>('/meetings/group-config/company', data),

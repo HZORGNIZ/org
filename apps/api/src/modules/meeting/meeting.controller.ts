@@ -37,6 +37,21 @@ export class MeetingController {
     return this.meeting.listMeetingTypes();
   }
 
+  /** 参会人组合预览：部门 + 项目 + 个人 + 钉钉群，可叠加 */
+  @Post('participants/preview')
+  previewParticipants(
+    @CurrentUser() user: CurrentUserPayload,
+    @Body()
+    body: {
+      departmentIds?: string[];
+      projectIds?: string[];
+      userIds?: string[];
+      groupConversationIds?: string[];
+    },
+  ) {
+    return this.meeting.previewParticipants(this.actor(user), body || {});
+  }
+
   /** 新增自定义会议类型 */
   @Post('types')
   addType(@Body() body: { label?: string }) {

@@ -4,9 +4,10 @@ import { randomBytes } from 'crypto';
 import { PrismaService } from '../../common/prisma.service';
 import { isoWeekOf, beijingMondayOf, fmtBeijing, CN_OFFSET_MS } from '../../common/beijing-time';
 import { hasAtLeast } from '../../common/permissions';
-import { isDeptAuthority, ledDeptWhere } from '../../common/dept-authority';
+import { deptRosterWhere, isDeptAuthority, ledDeptWhere } from '../../common/dept-authority';
 import { FilesService } from '../files/files.service';
 import { AiMgmtService } from '../ai-mgmt/ai-mgmt.service';
+import { DingtalkFetchService } from '../integrations/dingtalk-fetch.service';
 import { MeetingNotifyKind } from './meeting-notify.service';
 import { MeetingReminderQueue } from './meeting-reminder.queue';
 import { MeetingReminderService } from './meeting-reminder.service';
@@ -106,6 +107,7 @@ export class MeetingService {
     private reminder: MeetingReminderService,
     private files: FilesService,
     private aiMgmt: AiMgmtService,
+    private fetch: DingtalkFetchService,
   ) {}
 
   /** 会议列表：view=mine 我参加的 / owned 我发起的 / all 全部（仅部门负责人及以上）；kind=ACTIVITY 只看活动 */
@@ -1944,6 +1946,96 @@ export class MeetingService {
       orderBy: [{ sortOrder: 'asc' }, { weekday: 'asc' }],
     });
     return rows.map((r) => ({ ...r, active: r.enabled }));
+  }
+
+  /**
+   * 发起会议：按部门 / 项目 / 个人 / 钉钉群组合预览参会人（可多源叠加）
+   * - 部门：主部门 + 额外部门在职成员
+   * - 项目：负责人 + 项目成员
+   * - 个人：指定 userId
+   * - 钉钉群：拉群成员画像，按姓名匹配系统在职用户（匹配不上记入 unmatched）
+   */
+  async previewParticipants(
+    _me: MeetingActor,
+    input: {
+      departmentIds?: string[];
+      projectIds?: string[];
+      userIds?: string[];
+      groupConversationIds?: string[];
+    },
+  ) {
+    const ids = new Set<string>();
+    const unmatched: string[] = [];
+
+    const deptIds = [...new Set((input.departmentIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+    if (deptIds.length) {
+      const rows = await this.prisma.user.findMany({
+        where: deptRosterWhere(deptIds),
+        select: { id: true },
+      });
+      for (const r of rows) ids.add(r.id);
+    }
+
+    const projectIds = [...new Set((input.projectIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+    if (projectIds.length) {
+      const projects = await this.prisma.project.findMany({
+        where: { id: { in: projectIds }, deletedAt: null },
+        select: { ownerId: true, members: { select: { userId: true } } },
+      });
+      for (const p of projects) {
+        if (p.ownerId) ids.add(p.ownerId);
+        for (const m of p.members) ids.add(m.userId);
+      }
+    }
+
+    for (const uid of input.userIds || []) {
+      const id = String(uid || '').trim();
+      if (id) ids.add(id);
+    }
+
+    const groupIds = [...new Set((input.groupConversationIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+    if (groupIds.length) {
+      const activeUsers = await this.prisma.user.findMany({
+        where: { active: true },
+        select: { id: true, name: true },
+      });
+      const byName = new Map<string, string[]>();
+      for (const u of activeUsers) {
+        const key = u.name.trim();
+        if (!key) continue;
+        const arr = byName.get(key) ?? [];
+        arr.push(u.id);
+        byName.set(key, arr);
+      }
+      for (const cid of groupIds) {
+        const members = await this.fetch.listGroupMembers(cid);
+        for (const m of members.users) {
+          const name = (m.name || '').trim();
+          if (!name) continue;
+          const hit = byName.get(name);
+          if (hit?.length === 1) ids.add(hit[0]);
+          else if (!hit?.length) unmatched.push(name);
+          // 同名多人：不自动加入，记入 unmatched 提示人工点选
+          else unmatched.push(`${name}（同名多人）`);
+        }
+      }
+    }
+
+    const userIds = [...ids];
+    const users = userIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true, department: { select: { name: true } } },
+          orderBy: { name: 'asc' },
+        })
+      : [];
+
+    return {
+      userIds,
+      users: users.map((u) => ({ id: u.id, name: u.name, departmentName: u.department?.name ?? null })),
+      unmatched: [...new Set(unmatched)].slice(0, 40),
+      count: userIds.length,
+    };
   }
 
   /** 按层级自动推参会人；显式传入则以显式为准 */
