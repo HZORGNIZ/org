@@ -19,10 +19,17 @@ export class AiScoreWorker implements OnApplicationBootstrap, OnModuleDestroy {
     const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
     this.worker = new Worker(
       'ai-score',
-      async () => {
-        this.logger.log('AI 评估定时任务开始');
+      async (job) => {
+        const name = String(job.name || '');
+        if (name === 'weekly') {
+          this.logger.log('AI 评估周度定时任务开始');
+          const r = await this.scores.runScheduledWeek();
+          this.logger.log(`AI 评估周度结束: ${JSON.stringify(r)}`);
+          return r;
+        }
+        this.logger.log('AI 评估月度定时任务开始');
         const r = await this.scores.runScheduled();
-        this.logger.log(`AI 评估定时结束: ${JSON.stringify(r)}`);
+        this.logger.log(`AI 评估月度结束: ${JSON.stringify(r)}`);
         return r;
       },
       { connection },

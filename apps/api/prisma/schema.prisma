@@ -2089,7 +2089,7 @@ model Feedback {
   @@index([status, createdAt])
 }
 
-// ========== AI 综合评估（按自然月；AI 管理跑批 → 确认发布 → 项目/部门/工作台只读） ==========
+// ========== AI 综合评估（月/周；AI 管理跑批 → 确认发布 → 项目/部门/工作台整页只读） ==========
 enum AiScoreRunStatus {
   RUNNING // 计算中
   DRAFT // 已生成待管理员确认
@@ -2099,12 +2099,14 @@ enum AiScoreRunStatus {
 
 model AiScoreRun {
   id          String           @id @default(cuid())
-  month       String // YYYY-MM
+  month       String // 兼容字段：MONTH 时=periodKey；WEEK 时=该周周一所在自然月 YYYY-MM
+  periodType  String           @default("MONTH") // MONTH | WEEK
+  periodKey   String           @default("") // MONTH:YYYY-MM；WEEK:YYYY-Www（ISO 周）
   status      AiScoreRunStatus @default(RUNNING)
-  trigger     String           @default("manual") // manual / schedule
+  trigger     String           @default("manual") // manual / schedule / schedule_week
   createdById String? // 手动触发的管理员；定时可空
   error       String?
-  summary     Json? // { userCount, projectCount, deptCount, ... }
+  summary     Json? // { userCount, projectCount, deptCount, periodType, periodKey, ... }
   publishedAt DateTime?
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
@@ -2114,6 +2116,7 @@ model AiScoreRun {
   depts     AiScoreDept[]
 
   @@index([month, status])
+  @@index([periodType, periodKey, status])
   @@index([createdAt])
 }
 

@@ -1397,24 +1397,58 @@ export const aiMgmtApi = {
     projectId?: string | null;
     autoMissing?: boolean;
   }) => api.post<any>('/ai-mgmt/pbc/remind', data),
-  /** AI 评估跑批 */
-  scoreRuns: (month?: string) => api.get<any>('/ai-mgmt/scores/runs', month ? { month } : undefined),
+  /** AI 评估跑批（月/周） */
+  scoreRuns: (params?: { month?: string; periodType?: string } | string) => {
+    const q =
+      typeof params === 'string'
+        ? { month: params }
+        : params || undefined;
+    return api.get<any>('/ai-mgmt/scores/runs', q);
+  },
   scoreRun: (id: string) => api.get<any>(`/ai-mgmt/scores/runs/${id}`),
-  scoreRunStart: (data: { month?: string; publish?: boolean }) => api.post<any>('/ai-mgmt/scores/run', data),
+  scoreRunStart: (data: {
+    month?: string;
+    periodType?: string;
+    period?: string;
+    publish?: boolean;
+  }) => api.post<any>('/ai-mgmt/scores/run', data),
   scorePublish: (id: string) => api.post<any>(`/ai-mgmt/scores/runs/${id}/publish`, {}),
   scoreSchedule: () => api.get<any>('/ai-mgmt/scores/schedule'),
-  scoreScheduleSave: (data: { enabled?: boolean; day?: number; time?: string; autoPublish?: boolean }) =>
-    api.post<any>('/ai-mgmt/scores/schedule', data),
+  scoreScheduleSave: (data: {
+    enabled?: boolean;
+    day?: number;
+    time?: string;
+    autoPublish?: boolean;
+    weeklyEnabled?: boolean;
+    weeklyWeekday?: number;
+    weeklyTime?: string;
+  }) => api.post<any>('/ai-mgmt/scores/schedule', data),
 };
 
-/** AI 评估只读（已发布快照） */
+/** AI 评估只读（已发布整页报告 · 月/周） */
 export const aiScoresApi = {
-  published: (month?: string) => api.get<any>('/ai-scores/published', month ? { month } : undefined),
-  me: (month?: string) => api.get<any>('/ai-scores/me', month ? { month } : undefined),
-  project: (id: string, month?: string) =>
-    api.get<any>(`/ai-scores/projects/${id}`, month ? { month } : undefined),
-  department: (id: string, month?: string) =>
-    api.get<any>(`/ai-scores/departments/${id}`, month ? { month } : undefined),
+  published: (params?: { month?: string; periodType?: string; period?: string } | string) => {
+    const q = typeof params === 'string' ? { month: params } : params || undefined;
+    return api.get<any>('/ai-scores/published', q);
+  },
+  me: (params?: { month?: string; periodType?: string; period?: string } | string) => {
+    const q = typeof params === 'string' ? { month: params } : params || undefined;
+    return api.get<any>('/ai-scores/me', q);
+  },
+  project: (
+    id: string,
+    params?: { month?: string; periodType?: string; period?: string } | string,
+  ) => {
+    const q = typeof params === 'string' ? { month: params } : params || undefined;
+    return api.get<any>(`/ai-scores/projects/${id}`, q);
+  },
+  department: (
+    id: string,
+    params?: { month?: string; periodType?: string; period?: string } | string,
+  ) => {
+    const q = typeof params === 'string' ? { month: params } : params || undefined;
+    return api.get<any>(`/ai-scores/departments/${id}`, q);
+  },
 };
 
 // ---------- 到岗预约（近 7 天开放可来 + 成员登记） ----------

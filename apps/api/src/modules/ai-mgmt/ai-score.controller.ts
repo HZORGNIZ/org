@@ -6,7 +6,7 @@ import { Roles } from '../../common/roles.decorator';
 import { AiScoreQueue } from './ai-score.queue';
 import { AiScoreService } from './ai-score.service';
 
-/** AI 评估：管理员跑批/发布；全员可读已发布快照 */
+/** AI 评估：管理员跑批/发布；全员可读已发布整页报告（月/周） */
 @Controller()
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class AiScoreController {
@@ -15,11 +15,10 @@ export class AiScoreController {
     private queue: AiScoreQueue,
   ) {}
 
-  // ---- 管理员：跑批 / 发布 / 批次 ----
   @Get('ai-mgmt/scores/runs')
   @Roles(Role.ADMIN)
-  listRuns(@Query('month') month?: string) {
-    return this.scores.listRuns(month);
+  listRuns(@Query('month') month?: string, @Query('periodType') periodType?: string) {
+    return this.scores.listRuns(month, periodType);
   }
 
   @Get('ai-mgmt/scores/runs/:id')
@@ -32,9 +31,21 @@ export class AiScoreController {
   @Roles(Role.ADMIN)
   run(
     @CurrentUser() me: CurrentUserPayload,
-    @Body() body: { month?: string; publish?: boolean },
+    @Body()
+    body: {
+      month?: string;
+      periodType?: string;
+      period?: string;
+      publish?: boolean;
+    },
   ) {
-    return this.scores.run(me, { month: body?.month, publish: !!body?.publish, trigger: 'manual' });
+    return this.scores.run(me, {
+      month: body?.month,
+      periodType: body?.periodType,
+      period: body?.period || body?.month,
+      publish: !!body?.publish,
+      trigger: 'manual',
+    });
   }
 
   @Post('ai-mgmt/scores/runs/:id/publish')
@@ -47,38 +58,75 @@ export class AiScoreController {
   @Roles(Role.ADMIN)
   async getSchedule() {
     const sch = await this.scores.getSchedule();
-    return { ...sch, next: sch.enabled ? await this.queue.nextRunAt() : null };
+    return {
+      ...sch,
+      next: sch.enabled ? await this.queue.nextRunAt() : null,
+      weeklyNext: sch.weeklyEnabled ? await this.queue.nextWeeklyRunAt() : null,
+    };
   }
 
   @Post('ai-mgmt/scores/schedule')
   @Roles(Role.ADMIN)
   async saveSchedule(
-    @Body() body: { enabled?: boolean; day?: number; time?: string; autoPublish?: boolean },
+    @Body()
+    body: {
+      enabled?: boolean;
+      day?: number;
+      time?: string;
+      autoPublish?: boolean;
+      weeklyEnabled?: boolean;
+      weeklyWeekday?: number;
+      weeklyTime?: string;
+    },
   ) {
     const next = await this.scores.saveSchedule(body || {});
     if (next.enabled) await this.queue.schedule(next.day, next.time);
     else await this.queue.removeSchedule();
-    return { ...next, next: next.enabled ? await this.queue.nextRunAt() : null };
+    if (next.weeklyEnabled) await this.queue.scheduleWeekly(next.weeklyWeekday, next.weeklyTime);
+    else await this.queue.removeWeeklySchedule();
+    return {
+      ...next,
+      next: next.enabled ? await this.queue.nextRunAt() : null,
+      weeklyNext: next.weeklyEnabled ? await this.queue.nextWeeklyRunAt() : null,
+    };
   }
 
-  // ---- 全员只读：已发布 ----
   @Get('ai-scores/published')
-  published(@Query('month') month?: string) {
-    return this.scores.published(month);
+  published(
+    @Query('month') month?: string,
+    @Query('periodType') periodType?: string,
+    @Query('period') period?: string,
+  ) {
+    return this.scores.published(month, periodType, period);
   }
 
   @Get('ai-scores/me')
-  me(@CurrentUser() me: CurrentUserPayload, @Query('month') month?: string) {
-    return this.scores.publishedUser(me.id, month);
+  me(
+    @CurrentUser() me: CurrentUserPayload,
+    @Query('month') month?: string,
+    @Query('periodType') periodType?: string,
+    @Query('period') period?: string,
+  ) {
+    return this.scores.publishedUser(me.id, month, periodType, period);
   }
 
   @Get('ai-scores/projects/:id')
-  project(@Param('id') id: string, @Query('month') month?: string) {
-    return this.scores.publishedProject(id, month);
+  project(
+    @Param('id') id: string,
+    @Query('month') month?: string,
+    @Query('periodType') periodType?: string,
+    @Query('period') period?: string,
+  ) {
+    return this.scores.publishedProject(id, month, periodType, period);
   }
 
   @Get('ai-scores/departments/:id')
-  department(@Param('id') id: string, @Query('month') month?: string) {
-    return this.scores.publishedDept(id, month);
+  department(
+    @Param('id') id: string,
+    @Query('month') month?: string,
+    @Query('periodType') periodType?: string,
+    @Query('period') period?: string,
+  ) {
+    return this.scores.publishedDept(id, month, periodType, period);
   }
 }

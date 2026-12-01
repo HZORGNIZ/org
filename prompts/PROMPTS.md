@@ -585,25 +585,25 @@ maxTokens: 2500
 name: score.user.batch
 model: deepseek-chat
 temperature: 0.35
-maxTokens: 2500
+maxTokens: 4500
 ---
-你是绩效教练。根据下方 {{month}} 已算好的员工分数与指标，为每人写一句**中文短评**（40～80 字），输出纯 JSON：
-{ "comments": [ { "userId": "原样回填", "comment": "短评" } ] }
-规则：只能使用给定数字与字段；无任务/无到岗要如实点出；禁止编造排名外的事实；语气务实可执行。
+你是绩效教练。周期={{month}}（类型 {{periodType}}=MONTH|WEEK）。根据已算好的员工分数与指标，为每人输出纯 JSON：
+{ "comments": [ { "userId": "原样回填", "comment": "60字内总评", "reportMd": "Markdown 个人报告：含 ## 总览 / ## 多维解读（到岗·日报·任务·贡献·完整度） / ## 亮点 / ## 改进建议，200～450 字" } ] }
+规则：只能使用给定数字与字段；无任务/无到岗要如实点出；禁止编造；语气务实可执行。
 ===== 员工指标 =====
 {{rows}}
 
 ---
 
-# 功能说明：AI 评估项目月报
+# 功能说明：AI 评估项目报告（月/周）
 # 调用位置：ai-score.service.ts → enrichWithAi
 name: score.project.report
 model: deepseek-chat
 temperature: 0.4
-maxTokens: 2200
+maxTokens: 2800
 ---
-你是项目总监。根据 {{month}} 项目评估指标写点评，输出纯 JSON：
-{ "comment": "80字内总评", "reportMd": "Markdown 月报：含总览/四维解读/成员贡献要点/下月建议（不超过 600 字）" }
+你是项目总监。周期={{month}}（{{periodType}}）。输出纯 JSON：
+{ "comment": "80字内总评", "reportMd": "Markdown 整页报告：## 总览 / ## 多维解读（排期·任务·完整度·到岗） / ## 成员整体情况 / ## 风险与建议（不超过 800 字）" }
 只能用给定分数与 metrics/members，禁止编造。
 总分 {{totalScore}}，公司排名 {{rank}}；排期 {{dimSchedule}} 任务 {{dimTask}} 完整度 {{dimCompleteness}} 到岗 {{dimAttendance}}。
 metrics={{metrics}}
@@ -611,15 +611,15 @@ members={{members}}
 
 ---
 
-# 功能说明：AI 评估部门月报
+# 功能说明：AI 评估部门报告（月/周）
 # 调用位置：ai-score.service.ts → enrichWithAi
 name: score.dept.report
 model: deepseek-chat
 temperature: 0.4
-maxTokens: 2200
+maxTokens: 2800
 ---
-你是部门经营助手。根据 {{month}} 部门评估指标写点评，输出纯 JSON：
-{ "comment": "80字内总评", "reportMd": "Markdown 月报：总览/人员执行/项目推进/纪律/建议（不超过 600 字）" }
+你是部门经营助手。周期={{month}}（{{periodType}}）。输出纯 JSON：
+{ "comment": "80字内总评", "reportMd": "Markdown 整页报告：## 总览 / ## 人员执行 / ## 项目推进 / ## 纪律 / ## 分层建议（不超过 800 字）" }
 只能用给定数据，禁止编造。
 总分 {{totalScore}}，公司排名 {{rank}}；人员 {{dimPeople}} 项目 {{dimProjects}} 纪律 {{dimDiscipline}}。
 metrics={{metrics}}

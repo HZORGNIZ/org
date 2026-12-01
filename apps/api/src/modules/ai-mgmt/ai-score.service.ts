@@ -7,9 +7,19 @@ import { AiService } from '../ai/ai.service';
 
 const SCORE_SCHEDULE_KEY = 'aiScore.schedule';
 
-type MonthRange = { y: number; m: number; label: string; gte: Date; lt: Date; daysInMonth: number; weekdays: number };
+type PeriodType = 'MONTH' | 'WEEK';
+type PeriodRange = {
+  periodType: PeriodType;
+  periodKey: string; // MONTH:YYYY-MM；WEEK:YYYY-Www
+  monthLabel: string; // 自然月 YYYY-MM（周取周一所在月）
+  label: string; // 展示用 = periodKey
+  gte: Date;
+  lt: Date;
+  daysInPeriod: number;
+  weekdays: number;
+};
 
-/** AI 综合评估：规则打分 + AI 点评/月报；管理员确认后发布 */
+/** AI 综合评估：规则打分 + 多维整页报告；管理员确认后发布；支持月/周 */
 @Injectable()
 export class AiScoreService {
   private readonly logger = new Logger(AiScoreService.name);
@@ -19,27 +29,108 @@ export class AiScoreService {
     private ai: AiService,
   ) {}
 
-  private resolveMonth(month?: string): MonthRange {
+  /** @deprecated 兼容旧调用，等同 resolvePeriod(MONTH) */
+  private resolveMonth(month?: string): PeriodRange {
+    return this.resolvePeriod('MONTH', month);
+  }
+
+  private resolvePeriod(periodType: PeriodType = 'MONTH', period?: string): PeriodRange {
     const bj = new Date(Date.now() + CN_OFFSET_MS);
+    if (periodType === 'WEEK') {
+      return this.resolveWeek(period, bj);
+    }
     let y = bj.getUTCFullYear();
     let m = bj.getUTCMonth() + 1;
-    const raw = String(month || '').trim();
+    const raw = String(period || '').trim();
     if (raw) {
       const hit = /^(\d{4})-(\d{2})$/.exec(raw);
-      if (!hit) throw new BadRequestException('month 须为 YYYY-MM');
+      if (!hit) throw new BadRequestException('月份须为 YYYY-MM');
       y = Number(hit[1]);
       m = Number(hit[2]);
-      if (m < 1 || m > 12) throw new BadRequestException('month 非法');
+      if (m < 1 || m > 12) throw new BadRequestException('月份非法');
     }
     const gte = new Date(Date.UTC(y, m - 1, 1) - CN_OFFSET_MS);
     const lt = new Date(Date.UTC(y, m, 1) - CN_OFFSET_MS);
-    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const daysInPeriod = new Date(Date.UTC(y, m, 0)).getUTCDate();
     let weekdays = 0;
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0日
+    for (let d = 1; d <= daysInPeriod; d++) {
+      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
       if (dow !== 0 && dow !== 6) weekdays += 1;
     }
-    return { y, m, label: `${y}-${String(m).padStart(2, '0')}`, gte, lt, daysInMonth, weekdays };
+    const label = `${y}-${String(m).padStart(2, '0')}`;
+    return {
+      periodType: 'MONTH',
+      periodKey: label,
+      monthLabel: label,
+      label,
+      gte,
+      lt,
+      daysInPeriod,
+      weekdays,
+    };
+  }
+
+  /** ISO 周：周一~周日（北京日历）；period 形如 2026-W09，空则本周 */
+  private resolveWeek(period: string | undefined, bj: Date): PeriodRange {
+    const raw = String(period || '').trim();
+    let mondayUtc: Date;
+    if (raw) {
+      const hit = /^(\d{4})-W(\d{2})$/i.exec(raw);
+      if (!hit) throw new BadRequestException('周次须为 YYYY-Www，如 2026-W09');
+      const y = Number(hit[1]);
+      const w = Number(hit[2]);
+      if (w < 1 || w > 53) throw new BadRequestException('周次非法');
+      // ISO week: 含该年第一个周四的周为 W01；周一为起点
+      const jan4 = new Date(Date.UTC(y, 0, 4));
+      const jan4Dow = (jan4.getUTCDay() + 6) % 7; // Mon=0
+      const week1Mon = new Date(jan4);
+      week1Mon.setUTCDate(jan4.getUTCDate() - jan4Dow);
+      mondayUtc = new Date(week1Mon);
+      mondayUtc.setUTCDate(week1Mon.getUTCDate() + (w - 1) * 7);
+    } else {
+      const y = bj.getUTCFullYear();
+      const m = bj.getUTCMonth();
+      const d = bj.getUTCDate();
+      const today = new Date(Date.UTC(y, m, d));
+      const dow = (today.getUTCDay() + 6) % 7;
+      mondayUtc = new Date(today);
+      mondayUtc.setUTCDate(today.getUTCDate() - dow);
+    }
+    const sundayUtc = new Date(mondayUtc);
+    sundayUtc.setUTCDate(mondayUtc.getUTCDate() + 6);
+    const gte = new Date(mondayUtc.getTime() - CN_OFFSET_MS);
+    const lt = new Date(sundayUtc.getTime() - CN_OFFSET_MS + 24 * 3600 * 1000);
+    let weekdays = 0;
+    for (let i = 0; i < 7; i++) {
+      const day = new Date(mondayUtc);
+      day.setUTCDate(mondayUtc.getUTCDate() + i);
+      const dow = day.getUTCDay();
+      if (dow !== 0 && dow !== 6) weekdays += 1;
+    }
+    const iso = this.isoWeekKey(mondayUtc);
+    const monthLabel = `${mondayUtc.getUTCFullYear()}-${String(mondayUtc.getUTCMonth() + 1).padStart(2, '0')}`;
+    return {
+      periodType: 'WEEK',
+      periodKey: iso,
+      monthLabel,
+      label: iso,
+      gte,
+      lt,
+      daysInPeriod: 7,
+      weekdays,
+    };
+  }
+
+  private isoWeekKey(mondayUtc: Date): string {
+    const thu = new Date(mondayUtc);
+    thu.setUTCDate(mondayUtc.getUTCDate() + 3);
+    const y = thu.getUTCFullYear();
+    const jan4 = new Date(Date.UTC(y, 0, 4));
+    const jan4Dow = (jan4.getUTCDay() + 6) % 7;
+    const week1Mon = new Date(jan4);
+    week1Mon.setUTCDate(jan4.getUTCDate() - jan4Dow);
+    const w = Math.round((mondayUtc.getTime() - week1Mon.getTime()) / 86400000 / 7) + 1;
+    return `${y}-W${String(w).padStart(2, '0')}`;
   }
 
   private clampHours(raw: unknown): number {
@@ -52,30 +143,55 @@ export class AiScoreService {
     return Math.max(0, Math.min(100, Math.round(n)));
   }
 
-  /** 定时配置 */
+  /** 定时配置（月 + 周） */
   async getSchedule() {
     const row = await this.prisma.setting.findUnique({ where: { key: SCORE_SCHEDULE_KEY } });
     const raw = row?.value;
     const cfg =
       raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as { enabled?: boolean; day?: number; time?: string; autoPublish?: boolean })
+        ? (raw as {
+            enabled?: boolean;
+            day?: number;
+            time?: string;
+            autoPublish?: boolean;
+            weeklyEnabled?: boolean;
+            weeklyWeekday?: number; // 1=周一 … 7=周日（Bull cron）
+            weeklyTime?: string;
+          })
         : {};
     return {
       enabled: !!cfg.enabled,
-      day: Math.min(28, Math.max(1, Number(cfg.day) || 1)), // 每月几号跑「上月」
+      day: Math.min(28, Math.max(1, Number(cfg.day) || 1)),
       time: cfg.time || '09:00',
       autoPublish: !!cfg.autoPublish,
+      weeklyEnabled: !!cfg.weeklyEnabled,
+      weeklyWeekday: Math.min(7, Math.max(1, Number(cfg.weeklyWeekday) || 1)),
+      weeklyTime: cfg.weeklyTime || '09:00',
       source: row ? 'db' : 'default',
     };
   }
 
-  async saveSchedule(patch: { enabled?: boolean; day?: number; time?: string; autoPublish?: boolean }) {
+  async saveSchedule(patch: {
+    enabled?: boolean;
+    day?: number;
+    time?: string;
+    autoPublish?: boolean;
+    weeklyEnabled?: boolean;
+    weeklyWeekday?: number;
+    weeklyTime?: string;
+  }) {
     const cur = await this.getSchedule();
     const next = {
       enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled,
       day: patch.day != null ? Math.min(28, Math.max(1, Number(patch.day) || 1)) : cur.day,
       time: patch.time ? String(patch.time).slice(0, 5) : cur.time,
       autoPublish: typeof patch.autoPublish === 'boolean' ? patch.autoPublish : cur.autoPublish,
+      weeklyEnabled: typeof patch.weeklyEnabled === 'boolean' ? patch.weeklyEnabled : cur.weeklyEnabled,
+      weeklyWeekday:
+        patch.weeklyWeekday != null
+          ? Math.min(7, Math.max(1, Number(patch.weeklyWeekday) || 1))
+          : cur.weeklyWeekday,
+      weeklyTime: patch.weeklyTime ? String(patch.weeklyTime).slice(0, 5) : cur.weeklyTime,
     };
     await this.prisma.setting.upsert({
       where: { key: SCORE_SCHEDULE_KEY },
@@ -85,22 +201,35 @@ export class AiScoreService {
     return next;
   }
 
-  /** 默认评估月：本月 1 号前几天用上月，否则本月也可跑；UI 自己选，这里给建议 */
   defaultMonth() {
     const bj = new Date(Date.now() + CN_OFFSET_MS);
     return `${bj.getUTCFullYear()}-${String(bj.getUTCMonth() + 1).padStart(2, '0')}`;
   }
 
-  /** 跑批（生成 DRAFT；可选立即发布） */
+  defaultWeek() {
+    return this.resolvePeriod('WEEK').periodKey;
+  }
+
+  /** 跑批（生成 DRAFT；可选立即发布）；支持月/周，同周期可反复跑（每天更新） */
   async run(
     me: CurrentUserPayload | null,
-    opts: { month?: string; publish?: boolean; trigger?: 'manual' | 'schedule' } = {},
+    opts: {
+      month?: string;
+      periodType?: PeriodType | string;
+      period?: string;
+      publish?: boolean;
+      trigger?: 'manual' | 'schedule' | 'schedule_week';
+    } = {},
   ) {
-    const range = this.resolveMonth(opts.month || this.defaultMonth());
+    const periodType = (String(opts.periodType || 'MONTH').toUpperCase() === 'WEEK' ? 'WEEK' : 'MONTH') as PeriodType;
+    const period = opts.period || opts.month || (periodType === 'WEEK' ? this.defaultWeek() : this.defaultMonth());
+    const range = this.resolvePeriod(periodType, period);
     const trigger = opts.trigger || 'manual';
     const run = await this.prisma.aiScoreRun.create({
       data: {
-        month: range.label,
+        month: range.monthLabel,
+        periodType: range.periodType,
+        periodKey: range.periodKey,
         status: 'RUNNING',
         trigger,
         createdById: me?.id || null,
@@ -113,12 +242,18 @@ export class AiScoreService {
         where: { id: run.id },
         data: {
           status: 'DRAFT',
-          summary: result.summary,
+          summary: {
+            ...result.summary,
+            periodType: range.periodType,
+            periodKey: range.periodKey,
+          },
         },
       });
 
-      // AI 点评（失败不阻断）
-      await this.enrichWithAi(run.id, range.label).catch((e) =>
+      await this.fillTemplateReports(run.id, range).catch((e) =>
+        this.logger.warn(`模板报告失败: ${e?.message || e}`),
+      );
+      await this.enrichWithAi(run.id, range).catch((e) =>
         this.logger.warn(`AI 点评失败: ${e?.message || e}`),
       );
 
@@ -136,35 +271,67 @@ export class AiScoreService {
     }
   }
 
-  /** 管理员确认发布：同月旧 PUBLISHED 降为 DRAFT 标记 superseded 通过只取最新 published */
+  /** 确认发布：同 periodType+periodKey 旧 PUBLISHED 降为 DRAFT */
   async publish(me: CurrentUserPayload | null, runId: string) {
     const run = await this.prisma.aiScoreRun.findUnique({ where: { id: runId } });
     if (!run) throw new NotFoundException('评估批次不存在');
     if (run.status === 'RUNNING') throw new BadRequestException('仍在计算中');
     if (run.status === 'FAILED') throw new BadRequestException('失败批次不能发布');
 
+    const periodType = run.periodType || 'MONTH';
+    const periodKey = run.periodKey || run.month;
+
     await this.prisma.$transaction([
       this.prisma.aiScoreRun.updateMany({
-        where: { month: run.month, status: 'PUBLISHED', id: { not: runId } },
+        where: {
+          status: 'PUBLISHED',
+          id: { not: runId },
+          OR: [
+            { periodType, periodKey },
+            // 兼容旧数据：仅 month、periodKey 为空
+            { periodKey: '', month: run.month, periodType: 'MONTH' },
+            { periodKey: run.month, periodType: 'MONTH' },
+          ],
+        },
         data: { status: 'DRAFT' },
       }),
       this.prisma.aiScoreRun.update({
         where: { id: runId },
-        data: { status: 'PUBLISHED', publishedAt: new Date(), error: null },
+        data: {
+          status: 'PUBLISHED',
+          publishedAt: new Date(),
+          error: null,
+          periodType,
+          periodKey,
+        },
       }),
     ]);
     return this.getRun(runId);
   }
 
-  async listRuns(month?: string) {
-    const where = month ? { month: this.resolveMonth(month).label } : {};
+  async listRuns(month?: string, periodType?: string) {
+    const pt = String(periodType || '').toUpperCase();
+    const where: any = {};
+    if (pt === 'WEEK' || pt === 'MONTH') where.periodType = pt;
+    if (month) {
+      if (pt === 'WEEK' || /^(\d{4})-W(\d{2})$/i.test(month)) {
+        const r = this.resolvePeriod('WEEK', month);
+        where.periodType = 'WEEK';
+        where.periodKey = r.periodKey;
+      } else {
+        const r = this.resolvePeriod('MONTH', month);
+        where.OR = [{ periodKey: r.periodKey }, { month: r.monthLabel, periodKey: '' }, { month: r.monthLabel }];
+      }
+    }
     const rows = await this.prisma.aiScoreRun.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      take: 30,
+      take: 40,
       select: {
         id: true,
         month: true,
+        periodType: true,
+        periodKey: true,
         status: true,
         trigger: true,
         createdById: true,
@@ -174,7 +341,15 @@ export class AiScoreService {
         createdAt: true,
       },
     });
-    return { runs: rows, defaultMonth: this.defaultMonth() };
+    return {
+      runs: rows.map((r) => ({
+        ...r,
+        periodType: r.periodType || 'MONTH',
+        periodKey: r.periodKey || r.month,
+      })),
+      defaultMonth: this.defaultMonth(),
+      defaultWeek: this.defaultWeek(),
+    };
   }
 
   async getRun(runId: string) {
@@ -190,11 +365,22 @@ export class AiScoreService {
     return this.hydrateRun(run);
   }
 
-  /** 已发布快照：按月；无则返回空 */
-  async published(month?: string) {
-    const label = this.resolveMonth(month || this.defaultMonth()).label;
+  /** 已发布快照：按 periodType + period；无则返回空 */
+  async published(month?: string, periodType?: string, period?: string) {
+    const pt = (String(periodType || 'MONTH').toUpperCase() === 'WEEK' ? 'WEEK' : 'MONTH') as PeriodType;
+    const key = period || month || (pt === 'WEEK' ? this.defaultWeek() : this.defaultMonth());
+    const range = this.resolvePeriod(pt, key);
     const run = await this.prisma.aiScoreRun.findFirst({
-      where: { month: label, status: 'PUBLISHED' },
+      where: {
+        status: 'PUBLISHED',
+        OR: [
+          { periodType: range.periodType, periodKey: range.periodKey },
+          // 兼容旧月度批次
+          ...(range.periodType === 'MONTH'
+            ? [{ month: range.monthLabel, periodKey: '' }, { month: range.monthLabel, periodType: 'MONTH' }]
+            : []),
+        ],
+      },
       orderBy: { publishedAt: 'desc' },
       include: {
         users: { orderBy: [{ totalScore: 'desc' }, { userId: 'asc' }] },
@@ -202,31 +388,69 @@ export class AiScoreService {
         depts: { orderBy: [{ totalScore: 'desc' }, { departmentId: 'asc' }] },
       },
     });
-    if (!run) return { month: label, run: null };
-    return { month: label, run: await this.hydrateRun(run) };
+    if (!run) {
+      return {
+        month: range.monthLabel,
+        periodType: range.periodType,
+        periodKey: range.periodKey,
+        run: null,
+      };
+    }
+    return {
+      month: range.monthLabel,
+      periodType: run.periodType || range.periodType,
+      periodKey: run.periodKey || range.periodKey,
+      run: await this.hydrateRun(run),
+    };
   }
 
-  async publishedUser(userId: string, month?: string) {
-    const { month: m, run } = await this.published(month);
-    if (!run) return { month: m, score: null, runId: null };
+  async publishedUser(userId: string, month?: string, periodType?: string, period?: string) {
+    const { month: m, periodType: pt, periodKey, run } = await this.published(month, periodType, period);
+    if (!run) return { month: m, periodType: pt, periodKey, score: null, runId: null };
     const score = (run.users || []).find((u: any) => u.userId === userId) || null;
-    return { month: m, runId: run.id, publishedAt: run.publishedAt, score };
+    return { month: m, periodType: pt, periodKey, runId: run.id, publishedAt: run.publishedAt, score };
   }
 
-  async publishedProject(projectId: string, month?: string) {
-    const { month: m, run } = await this.published(month);
-    if (!run) return { month: m, score: null, runId: null };
+  async publishedProject(projectId: string, month?: string, periodType?: string, period?: string) {
+    const { month: m, periodType: pt, periodKey, run } = await this.published(month, periodType, period);
+    if (!run) return { month: m, periodType: pt, periodKey, score: null, runId: null };
     const score = (run.projects || []).find((p: any) => p.projectId === projectId) || null;
-    return { month: m, runId: run.id, publishedAt: run.publishedAt, score, users: run.users };
+    return {
+      month: m,
+      periodType: pt,
+      periodKey,
+      runId: run.id,
+      publishedAt: run.publishedAt,
+      score,
+      users: run.users,
+    };
   }
 
-  async publishedDept(departmentId: string, month?: string) {
-    const { month: m, run } = await this.published(month);
-    if (!run) return { month: m, score: null, runId: null };
+  async publishedDept(departmentId: string, month?: string, periodType?: string, period?: string) {
+    const { month: m, periodType: pt, periodKey, run } = await this.published(month, periodType, period);
+    if (!run) return { month: m, periodType: pt, periodKey, score: null, runId: null };
     const score = (run.depts || []).find((d: any) => d.departmentId === departmentId) || null;
     const users = (run.users || []).filter((u: any) => u.departmentId === departmentId);
     const projects = (run.projects || []).filter((p: any) => (p.departmentIds || []).includes(departmentId));
-    return { month: m, runId: run.id, publishedAt: run.publishedAt, score, users, projects };
+    const standaloneProjects = (run.projects || []).filter(
+      (p: any) => !(p.departmentIds || []).length,
+    );
+    return {
+      month: m,
+      periodType: pt,
+      periodKey,
+      runId: run.id,
+      publishedAt: run.publishedAt,
+      score,
+      users,
+      projects,
+      standaloneProjects,
+      hierarchy: {
+        departmentId,
+        users,
+        projects,
+      },
+    };
   }
 
   private async hydrateRun(run: any) {
@@ -291,7 +515,7 @@ export class AiScoreService {
 
   // ---------------- 规则计算 ----------------
 
-  private async computeAll(runId: string, range: MonthRange) {
+  private async computeAll(runId: string, range: PeriodRange) {
     const [activeUsers, projects, departments, reports, tasks] = await Promise.all([
       this.prisma.user.findMany({
         where: { active: true, role: { not: Role.ADMIN } }, // 管理员不进员工榜（仍可看全局）
@@ -689,18 +913,162 @@ export class AiScoreService {
     return { score: this.score((ok / checks.length) * 100), checks };
   }
 
-  /** AI 点评：部门/项目报告 + 员工短评（批量） */
-  private async enrichWithAi(runId: string, month: string) {
+  /** 规则模板报告：保证每份都是多维整页，不只一句短评 */
+  private async fillTemplateReports(runId: string, range: PeriodRange) {
     const run = await this.prisma.aiScoreRun.findUnique({
       where: { id: runId },
       include: { users: true, projects: true, depts: true },
     });
     if (!run) return;
+    const periodLabel = range.periodType === 'WEEK' ? `周 ${range.periodKey}` : `${range.periodKey} 月`;
+    const names = await this.prisma.user.findMany({
+      where: { id: { in: run.users.map((u) => u.userId) } },
+      select: { id: true, name: true },
+    });
+    const nameMap = new Map(names.map((n) => [n.id, n.name]));
+    const projNames = await this.prisma.project.findMany({
+      where: { id: { in: run.projects.map((p) => p.projectId) } },
+      select: { id: true, name: true },
+    });
+    const pName = new Map(projNames.map((p) => [p.id, p.name]));
+    const deptNames = await this.prisma.department.findMany({
+      where: { id: { in: run.depts.map((d) => d.departmentId) } },
+      select: { id: true, name: true },
+    });
+    const dName = new Map(deptNames.map((d) => [d.id, d.name]));
 
-    // 部门报告
+    for (const u of run.users) {
+      const md = this.templateUserReport(nameMap.get(u.userId) || '成员', periodLabel, u);
+      await this.prisma.aiScoreUser.update({
+        where: { id: u.id },
+        data: { reportMd: md, comment: u.comment || this.oneLineFromDims('user', u) },
+      });
+    }
+    for (const p of run.projects) {
+      const md = this.templateProjectReport(pName.get(p.projectId) || '项目', periodLabel, p);
+      await this.prisma.aiScoreProject.update({
+        where: { id: p.id },
+        data: { reportMd: md, comment: p.comment || this.oneLineFromDims('project', p) },
+      });
+    }
+    for (const d of run.depts) {
+      const md = this.templateDeptReport(dName.get(d.departmentId) || '部门', periodLabel, d);
+      await this.prisma.aiScoreDept.update({
+        where: { id: d.id },
+        data: { reportMd: md, comment: d.comment || this.oneLineFromDims('dept', d) },
+      });
+    }
+  }
+
+  private oneLineFromDims(kind: string, row: any): string {
+    if (kind === 'user') {
+      return `综合 ${row.totalScore} 分：到岗 ${row.dimAttendance}、日报 ${row.dimDaily}、任务 ${row.dimTask}、贡献 ${row.dimContribute}、完整度 ${row.dimCompleteness}。`;
+    }
+    if (kind === 'project') {
+      return `综合 ${row.totalScore} 分：排期 ${row.dimSchedule}、任务 ${row.dimTask}、完整度 ${row.dimCompleteness}、到岗 ${row.dimAttendance}。`;
+    }
+    return `综合 ${row.totalScore} 分：人员 ${row.dimPeople}、项目 ${row.dimProjects}、纪律 ${row.dimDiscipline}。`;
+  }
+
+  private templateUserReport(name: string, periodLabel: string, u: any): string {
+    const m = (u.metrics || {}) as Record<string, unknown>;
+    return [
+      `## ${name} · ${periodLabel} 个人评估报告`,
+      '',
+      `### 总览`,
+      `- 综合得分：**${u.totalScore}** / 100`,
+      `- 公司排名：第 ${u.rankCompany ?? '—'} 名；部门内排名：第 ${u.rankDept ?? '—'} 名`,
+      '',
+      `### 多维得分`,
+      `| 维度 | 得分 |`,
+      `| --- | ---: |`,
+      `| 到岗 | ${u.dimAttendance} |`,
+      `| 日报 | ${u.dimDaily} |`,
+      `| 任务 | ${u.dimTask} |`,
+      `| 贡献 | ${u.dimContribute} |`,
+      `| 完整度 | ${u.dimCompleteness} |`,
+      '',
+      `### 指标明细`,
+      `- 到岗天数：${m.attendDays ?? '—'} / 应出勤工作日 ${m.expectedDays ?? '—'}`,
+      `- 日报天数：${m.submitDays ?? '—'}`,
+      `- 任务完成率相关：${JSON.stringify(m.task || m.tasks || m)}`,
+      '',
+      `### 解读与建议`,
+      `- 优势：优先巩固得分 ≥70 的维度`,
+      `- 关注：优先补齐得分 <60 的维度（到岗/日报/任务/贡献）`,
+      `- 下一周期：保持日报节奏，推进逾期任务清零`,
+    ].join('\n');
+  }
+
+  private templateProjectReport(name: string, periodLabel: string, p: any): string {
+    const members = Array.isArray(p.memberScores) ? p.memberScores : [];
+    const top = members
+      .slice()
+      .sort((a: any, b: any) => (b.score || 0) - (a.score || 0))
+      .slice(0, 8)
+      .map((x: any) => `- ${x.name || x.userId}：${x.score ?? '—'} 分`)
+      .join('\n');
+    return [
+      `## ${name} · ${periodLabel} 项目评估报告`,
+      '',
+      `### 总览`,
+      `- 综合得分：**${p.totalScore}** / 100；公司排名：第 ${p.rankCompany ?? '—'} 名`,
+      '',
+      `### 多维得分`,
+      `| 维度 | 得分 |`,
+      `| --- | ---: |`,
+      `| 排期 | ${p.dimSchedule} |`,
+      `| 任务 | ${p.dimTask} |`,
+      `| 完整度 | ${p.dimCompleteness} |`,
+      `| 成员到岗 | ${p.dimAttendance} |`,
+      '',
+      `### 成员整体情况`,
+      top || '- （暂无成员评分）',
+      '',
+      `### 建议`,
+      `- 排期与里程碑对齐本周期交付`,
+      `- 补齐项目资料与成员任务闭环`,
+    ].join('\n');
+  }
+
+  private templateDeptReport(name: string, periodLabel: string, d: any): string {
+    return [
+      `## ${name} · ${periodLabel} 部门评估报告`,
+      '',
+      `### 总览`,
+      `- 综合得分：**${d.totalScore}** / 100；公司排名：第 ${d.rankCompany ?? '—'} 名`,
+      '',
+      `### 多维得分`,
+      `| 维度 | 得分 |`,
+      `| --- | ---: |`,
+      `| 人员执行 | ${d.dimPeople} |`,
+      `| 项目推进 | ${d.dimProjects} |`,
+      `| 纪律（到岗/日报） | ${d.dimDiscipline} |`,
+      '',
+      `### 结构说明`,
+      `- 部门报告下可查看本部门成员排名与关联项目排名`,
+      `- 独立项目在项目维度单独查看`,
+      '',
+      `### 建议`,
+      `- 拉齐低分成员的到岗与日报纪律`,
+      `- 聚焦推进中项目的排期与任务完成率`,
+    ].join('\n');
+  }
+
+  /** AI 点评：覆盖模板报告为更可读的多维 Markdown */
+  private async enrichWithAi(runId: string, range: PeriodRange) {
+    const run = await this.prisma.aiScoreRun.findUnique({
+      where: { id: runId },
+      include: { users: true, projects: true, depts: true },
+    });
+    if (!run) return;
+    const period = range.periodKey;
+    const periodType = range.periodType;
+
     for (const d of run.depts.slice(0, 40)) {
       const ai = await this.ai.generateJson<{ comment?: string; reportMd?: string }>('score.dept.report', {
-        month,
+        month: period,
+        periodType,
         totalScore: d.totalScore,
         rank: d.rankCompany,
         dimPeople: d.dimPeople,
@@ -712,17 +1080,17 @@ export class AiScoreService {
         await this.prisma.aiScoreDept.update({
           where: { id: d.id },
           data: {
-            comment: String(ai.comment || '').slice(0, 500) || null,
-            reportMd: String(ai.reportMd || '').slice(0, 8000) || null,
+            comment: String(ai.comment || '').slice(0, 500) || undefined,
+            reportMd: String(ai.reportMd || '').slice(0, 8000) || undefined,
           },
         });
       }
     }
 
-    // 项目报告
     for (const p of run.projects.slice(0, 40)) {
       const ai = await this.ai.generateJson<{ comment?: string; reportMd?: string }>('score.project.report', {
-        month,
+        month: period,
+        periodType,
         totalScore: p.totalScore,
         rank: p.rankCompany,
         dimSchedule: p.dimSchedule,
@@ -736,55 +1104,90 @@ export class AiScoreService {
         await this.prisma.aiScoreProject.update({
           where: { id: p.id },
           data: {
-            comment: String(ai.comment || '').slice(0, 500) || null,
-            reportMd: String(ai.reportMd || '').slice(0, 8000) || null,
+            comment: String(ai.comment || '').slice(0, 500) || undefined,
+            reportMd: String(ai.reportMd || '').slice(0, 8000) || undefined,
           },
         });
       }
     }
 
-    // 员工短评：每批 15 人
     const users = run.users.slice().sort((a, b) => b.totalScore - a.totalScore);
-    for (let i = 0; i < Math.min(users.length, 90); i += 15) {
-      const batch = users.slice(i, i + 15);
+    for (let i = 0; i < Math.min(users.length, 60); i += 10) {
+      const batch = users.slice(i, i + 10);
       const ai = await this.ai.generateJson<{
-        comments?: Array<{ userId?: string; comment?: string }>;
+        comments?: Array<{ userId?: string; comment?: string; reportMd?: string }>;
       }>('score.user.batch', {
-        month,
+        month: period,
+        periodType,
         rows: JSON.stringify(
           batch.map((u) => ({
             userId: u.userId,
             totalScore: u.totalScore,
             rankCompany: u.rankCompany,
+            rankDept: u.rankDept,
             dimAttendance: u.dimAttendance,
             dimDaily: u.dimDaily,
             dimTask: u.dimTask,
             dimContribute: u.dimContribute,
+            dimCompleteness: u.dimCompleteness,
             metrics: u.metrics,
           })),
         ),
       });
       for (const c of ai?.comments || []) {
         const uid = String(c.userId || '');
+        if (!uid) continue;
+        const data: { comment?: string; reportMd?: string } = {};
         const text = String(c.comment || '').trim().slice(0, 400);
-        if (!uid || !text) continue;
+        const md = String(c.reportMd || '').trim().slice(0, 8000);
+        if (text) data.comment = text;
+        if (md) data.reportMd = md;
+        if (!data.comment && !data.reportMd) continue;
         await this.prisma.aiScoreUser.updateMany({
           where: { runId, userId: uid },
-          data: { comment: text },
+          data,
         });
       }
     }
   }
 
-  /** 定时触发：评估「上月」，默认只生成 DRAFT；配置 autoPublish 则直接发布 */
+  /** 定时：评估「上月」 */
   async runScheduled() {
     const sch = await this.getSchedule();
     if (!sch.enabled) return { skipped: true, reason: 'disabled' };
     const bj = new Date(Date.now() + CN_OFFSET_MS);
-    // 上月
     const prev = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth() - 1, 1));
     const month = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}`;
-    const run = await this.run(null, { month, publish: sch.autoPublish, trigger: 'schedule' });
-    return { skipped: false, runId: run.id, month, status: run.status };
+    const run = await this.run(null, {
+      periodType: 'MONTH',
+      period: month,
+      publish: sch.autoPublish,
+      trigger: 'schedule',
+    });
+    return { skipped: false, runId: run.id, periodType: 'MONTH', periodKey: month, status: run.status };
+  }
+
+  /** 定时周评估：评估「上一完整自然周」 */
+  async runScheduledWeek() {
+    const sch = await this.getSchedule();
+    if (!sch.weeklyEnabled) return { skipped: true, reason: 'disabled' };
+    const bj = new Date(Date.now() + CN_OFFSET_MS);
+    const y = bj.getUTCFullYear();
+    const m = bj.getUTCMonth();
+    const d = bj.getUTCDate();
+    const today = new Date(Date.UTC(y, m, d));
+    const dow = (today.getUTCDay() + 6) % 7;
+    const thisMon = new Date(today);
+    thisMon.setUTCDate(today.getUTCDate() - dow);
+    const lastMon = new Date(thisMon);
+    lastMon.setUTCDate(thisMon.getUTCDate() - 7);
+    const periodKey = this.isoWeekKey(lastMon);
+    const run = await this.run(null, {
+      periodType: 'WEEK',
+      period: periodKey,
+      publish: sch.autoPublish,
+      trigger: 'schedule_week',
+    });
+    return { skipped: false, runId: run.id, periodType: 'WEEK', periodKey, status: run.status };
   }
 }

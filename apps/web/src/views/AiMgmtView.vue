@@ -6,20 +6,10 @@
     </div>
 
     <el-tabs v-model="tab" @tab-change="onTabChange">
-      <!-- ========== AI 管理员工 / 项目 / 部门（综合评估） ========== -->
-      <el-tab-pane label="AI管理员工" name="score-users">
+      <!-- ========== AI 综合评估（员工/项目/部门整页报告 · 月/周） ========== -->
+      <el-tab-pane label="AI综合评估" name="scores">
         <div class="page-card">
-          <AiScoreAdminPanel focus="users" />
-        </div>
-      </el-tab-pane>
-      <el-tab-pane label="AI管理项目" name="score-projects">
-        <div class="page-card">
-          <AiScoreAdminPanel focus="projects" />
-        </div>
-      </el-tab-pane>
-      <el-tab-pane label="AI管理部门" name="score-depts">
-        <div class="page-card">
-          <AiScoreAdminPanel focus="depts" />
+          <AiScoreAdminPanel />
         </div>
       </el-tab-pane>
 
@@ -412,7 +402,7 @@ function thisMonth() {
   return `${d.getFullYear()}-${m}`;
 }
 
-const tab = ref('score-users');
+const tab = ref('scores');
 const loading = ref(false);
 const loadingGroups = ref(false);
 const jobs = ref<any[]>([]);
