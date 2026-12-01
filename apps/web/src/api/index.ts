@@ -600,6 +600,8 @@ export interface MeetingTemplate {
   materialRequirement: string;
   groupConversationId: string | null;
   groupName: string | null;
+  /** 通知群多选（与 groupConversationId 兼容，优先用本数组） */
+  groupConversationIds?: string[];
   projectId?: string | null;
   deptId?: string | null;
   slotId?: string | null;
@@ -617,7 +619,15 @@ export const meetingsApi = {
   detail: (id: string) => api.get<any>(`/meetings/${id}`),
   template: (params: { scope: string; deptId?: string | null; projectId?: string | null }) =>
     api.get<MeetingTemplate>('/meetings/template', params),
-  groupOptions: () => api.get<{ conversationId: string; groupName: string; projectNames: string[] }[]>('/meetings/group-options'),
+  /** 实时取自 AI 管理「AI 提醒群」聚合列表 */
+  groupOptions: () =>
+    api.get<{ conversationId: string; groupName: string; alias?: string | null; displayName?: string; projectNames: string[] }[]>(
+      '/meetings/group-options',
+    ),
+  /** 会议类型（内置 + 自定义） */
+  listTypes: () => api.get<{ types: { code: string; label: string; builtin: boolean }[] }>('/meetings/types'),
+  addType: (label: string) => api.post<{ ok: boolean; type: { code: string; label: string; builtin: boolean } }>('/meetings/types', { label }),
+  removeType: (code: string) => api.del<{ ok: boolean }>(`/meetings/types/${encodeURIComponent(code)}`),
   /** 关联群配置：{ canManageCompany, company:{conversationId,name}, departments:[{id,name,conversationId,groupName}] } */
   groupConfig: () => api.get<any>('/meetings/group-config'),
   saveCompanyGroup: (data: { conversationId?: string | null; name?: string | null }) => api.put<any>('/meetings/group-config/company', data),

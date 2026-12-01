@@ -32,6 +32,19 @@
           {{ s.label }}
         </el-check-tag>
       </div>
+      <!-- 会议类型 Tab：内置 + 自定义；点「+」可新增类型 -->
+      <div class="type-tabs">
+        <el-check-tag :checked="!typeFilter" @change="typeFilter = ''; load()">全部类型</el-check-tag>
+        <el-check-tag
+          v-for="t in meetingTypes"
+          :key="t.code"
+          :checked="typeFilter === t.code"
+          @change="typeFilter = typeFilter === t.code ? '' : t.code; load()"
+        >
+          {{ t.label }}
+        </el-check-tag>
+        <el-button size="small" text type="primary" @click="openAddType">＋ 添加类型</el-button>
+      </div>
       <el-input v-model="keyword" placeholder="搜索会议/活动主题、议题…" clearable class="kw" @input="debounceLoad" />
       <div class="muted visibility-tip">
         「全部」对全员开放：本部门 / 本项目组 / 活动的会议能看完整内容，其余只显示标题、时间、地点与发起人
@@ -96,7 +109,7 @@
       <el-tab-pane v-if="auth.isAdmin || auth.isDeptLeader" label="关联群配置" name="groups">
         <div v-loading="cfgLoading" class="grp-wrap">
           <div class="muted grp-tip">
-            为不同层级的会议配置「默认关联钉钉群」：配置好后，发起对应类型的会议会自动带出该群作为「通知钉钉群」，仍可在发起表单里临时改选或清空。公司会由管理员配置，部门会由部门负责人配置本部门，项目会沿用「项目设置」里已绑定的项目群。
+            这里配置各层级会议的「默认关联群」预填值；可选群列表统一来自「AI 管理 → AI 提醒群」，发起时可多选改选。公司会由管理员配置，部门会由部门负责人配置本部门。
           </div>
 
           <!-- 公司负责人会（仅管理员） -->
@@ -386,9 +399,9 @@
             <el-input v-model="minutesDraft" type="textarea" :rows="4" placeholder="会后填写纪要（P0-d 支持 AI 汇总后人工确认）；保存后可一键发到会议钉钉群" />
             <div class="minutes-ops">
               <el-button size="small" :disabled="!minutesDraft.trim()" @click="saveMinutes(false)">保存纪要</el-button>
-              <el-button size="small" type="primary" :disabled="!minutesDraft.trim() || !detail.groupConversationId" @click="saveMinutes(true)">保存并发到群</el-button>
+              <el-button size="small" type="primary" :disabled="!minutesDraft.trim() || !(detail.groupConversationIds?.length || detail.groupConversationId)" @click="saveMinutes(true)">保存并发到群</el-button>
             </div>
-            <div v-if="!detail.groupConversationId" class="muted tip">本场会议未绑定钉钉群，可先保存；发起时选好群后即可群发</div>
+            <div v-if="!(detail.groupConversationIds?.length || detail.groupConversationId)" class="muted tip">本场会议未绑定钉钉群，可先保存；发起时选好群后即可群发</div>
           </template>
           <div v-else-if="detail.minutes" class="d-text">{{ detail.minutes }}</div>
           <div v-else class="muted">暂无纪要（会后由{{ detail.minutesWriter?.name || '撰写人' }}整理，结束 1 小时未写系统会提醒）</div>
@@ -437,11 +450,17 @@
         <div v-if="full && detail" class="d-block">
           <div class="d-label">通知与提醒</div>
           <div class="notify-state">
-            <el-tag size="small" :type="detail.notifyMode === 'BOTH' || !detail.notifyMode ? 'success' : 'warning'" effect="plain">
+            <el-tag size="small" :type="detail.notifyMode === 'NONE' ? 'info' : detail.notifyMode === 'BOTH' || !detail.notifyMode ? 'success' : 'warning'" effect="plain">
               通知方式：{{ MODE_LABEL[detail.notifyMode] || '群发 + 私发' }}
             </el-tag>
             <el-tag size="small" :type="detail.groupNotifiedAt ? 'success' : 'info'" effect="plain">
-              {{ detail.groupName ? (detail.groupNotifiedAt ? `已通知「${detail.groupName}」` : `待通知「${detail.groupName}」`) : '未配置钉钉群（只私聊与站内信）' }}
+              {{
+                detail.notifyMode === 'NONE'
+                  ? '不发消息通知'
+                  : detail.groupName
+                    ? (detail.groupNotifiedAt ? `已通知「${detail.groupName}」` : `待通知「${detail.groupName}」`)
+                    : '未配置钉钉群（只私聊与站内信）'
+              }}
             </el-tag>
             <el-tag size="small" :type="detail.startNotifiedAt ? 'success' : 'info'" effect="plain">
               {{ detail.startNotifiedAt ? `开始提醒已发（${fmt(detail.startNotifiedAt, 'MM-DD HH:mm')}）` : detail.remindEnabled ? '开始提醒：到点自动发' : '开始提醒已关闭' }}
@@ -515,8 +534,8 @@
             />
           </el-form-item>
           <el-form-item v-if="!isActivity" label="类型" class="half">
-            <el-select v-model="form.type" placeholder="选择类型">
-              <el-option v-for="t in TYPES" :key="t.value" :label="t.label" :value="t.value" />
+            <el-select v-model="form.type" placeholder="选择类型" filterable>
+              <el-option v-for="t in meetingTypes" :key="t.code" :label="t.label" :value="t.code" />
             </el-select>
           </el-form-item>
         </div>
@@ -572,24 +591,38 @@
           />
         </el-form-item>
         <el-form-item label="通知钉钉群">
-          <el-select v-model="form.groupConversationId" clearable filterable placeholder="不选则不发群" class="full" @change="onGroupChange">
+          <el-select
+            v-model="form.groupConversationIds"
+            multiple
+            clearable
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="可不选；列表来自「AI 管理 · AI 提醒群」，支持多选"
+            class="full"
+            :loading="groupsLoading"
+            @visible-change="(open: boolean) => open && refreshGroups()"
+            @change="onGroupsChange"
+          >
             <el-option
               v-for="g in groups"
               :key="g.conversationId"
-              :label="`${g.groupName}${g.projectNames.length ? '（' + g.projectNames[0] + '）' : ''}`"
+              :label="g.groupName"
               :value="g.conversationId"
             />
           </el-select>
-          <div v-if="form.groupConversationId && !form.id" class="muted tip">已按「{{ SCOPE_LABEL[form.scope] }}」的默认关联群自动带出，可改选或清空</div>
-          <div class="muted tip">发布时会按下面的「通知方式」投递：钉钉群通知 + 参会人钉钉私聊 + 站内信，约 1 分钟内送达</div>
+          <div class="muted tip">
+            群列表实时取自 AI 管理关联群；可多选，一次发到多个群。在「AI 管理 → AI 提醒群」维护后，打开下拉即可看到更新。
+          </div>
         </el-form-item>
         <el-form-item label="通知方式">
           <el-radio-group v-model="form.notifyMode">
             <el-radio-button value="BOTH">群发 + 私发</el-radio-button>
             <el-radio-button value="GROUP">只发群</el-radio-button>
             <el-radio-button value="DM">只私发</el-radio-button>
+            <el-radio-button value="NONE">不发消息通知</el-radio-button>
           </el-radio-group>
-          <div class="muted tip">只发群不会逐人私聊；只私发不动任何群。站内信始终会发（不影响可追溯）</div>
+          <div class="muted tip">「不发消息通知」：不发钉钉群/私聊/站内信。只发群不会逐人私聊；只私发不动任何群。</div>
         </el-form-item>
         <el-form-item v-if="!isActivity" label="会议纪要撰写人">
           <el-select v-model="form.minutesWriterId" filterable clearable placeholder="默认由发起人自己写" class="full">
@@ -661,37 +694,35 @@ const STATUS: Record<string, { label: string; type: 'info' | 'primary' | 'warnin
   DONE: { label: '已完成', type: 'success' },
   CANCELLED: { label: '已取消', type: 'info' },
 };
-/** 会议层级（活动单列，见下方 ACTIVITY） */
+/** 会议层级（活动单列；PERSONAL 展示为「其他」；COMPANY 为公司层面会议） */
 const MEETING_SCOPES = [
   { value: 'DEPT', label: '部门周会' },
-  { value: 'COMPANY', label: '公司负责人会' },
+  { value: 'COMPANY', label: '公司会议' },
   { value: 'PROJECT', label: '项目会议' },
-  { value: 'PERSONAL', label: '临时会议' },
+  { value: 'PERSONAL', label: '其他' },
 ];
 /** 层级筛选：活动也算一种层级 */
 const SCOPES = [...MEETING_SCOPES, { value: 'ACTIVITY', label: '活动' }];
 const SCOPE_LABEL: Record<string, string> = {
   DEPT: '部门周会',
-  COMPANY: '公司负责人会',
+  COMPANY: '公司会议',
   PROJECT: '项目会议',
-  PERSONAL: '临时会议',
+  PERSONAL: '其他',
   ACTIVITY: '活动',
 };
-const TYPES = [
-  { value: 'WEEKLY', label: '周会' },
-  { value: 'DAILY', label: '日会/站会' },
-  { value: 'PROJECT', label: '项目会' },
-  { value: 'REVIEW', label: '评审会' },
-  { value: 'OTHER', label: '其他' },
-];
-const TYPE_LABEL: Record<string, string> = {
-  ACTIVITY: '活动',
-  WEEKLY: '周会',
-  DAILY: '日会/站会',
-  PROJECT: '项目会',
-  REVIEW: '评审会',
-  OTHER: '其他',
-};
+const meetingTypes = ref<{ code: string; label: string; builtin: boolean }[]>([
+  { code: 'WEEKLY', label: '周会', builtin: true },
+  { code: 'DAILY', label: '日会/站会', builtin: true },
+  { code: 'PROJECT', label: '项目会', builtin: true },
+  { code: 'REVIEW', label: '评审会', builtin: true },
+  { code: 'OTHER', label: '其他', builtin: true },
+]);
+const TYPE_LABEL = computed<Record<string, string>>(() => {
+  const m: Record<string, string> = { ACTIVITY: '活动' };
+  for (const t of meetingTypes.value) m[t.code] = t.label;
+  return m;
+});
+const typeFilter = ref('');
 /** 重要性三档：高 3 分 / 中 2 分 / 低 1 分（默认中） */
 const IMPORTANCES = [
   { value: 'HIGH', label: '高', score: 3 },
@@ -725,6 +756,7 @@ const users = ref<any[]>([]);
 const departments = ref<any[]>([]);
 const projects = ref<any[]>([]);
 const groups = ref<any[]>([]);
+const groupsLoading = ref(false);
 
 let timer: any = null;
 function debounceLoad() {
@@ -738,10 +770,53 @@ async function load() {
     rows.value = await meetingsApi.list({
       view: view.value,
       scope: scope.value || undefined,
+      type: typeFilter.value || undefined,
       keyword: keyword.value || undefined,
     });
   } finally {
     loading.value = false;
+  }
+}
+
+/** 实时拉取 AI 提醒群（打开下拉/发起表单时刷新） */
+async function refreshGroups() {
+  groupsLoading.value = true;
+  try {
+    groups.value = await meetingsApi.groupOptions();
+  } catch {
+    groups.value = [];
+  } finally {
+    groupsLoading.value = false;
+  }
+}
+
+async function loadMeetingTypes() {
+  try {
+    const r: any = await meetingsApi.listTypes();
+    if (Array.isArray(r?.types) && r.types.length) meetingTypes.value = r.types;
+  } catch {
+    /* 静默：用内置兜底 */
+  }
+}
+
+async function openAddType() {
+  try {
+    const { value } = await ElMessageBox.prompt('输入新的会议类型名称（将出现在类型 Tab）', '添加会议类型', {
+      confirmButtonText: '添加',
+      cancelButtonText: '取消',
+      inputPattern: /^.{1,20}$/,
+      inputErrorMessage: '1–20 个字',
+    });
+    const r: any = await meetingsApi.addType(String(value || '').trim());
+    if (r?.type) {
+      await loadMeetingTypes();
+      typeFilter.value = r.type.code;
+      form.value.type = r.type.code;
+      ElMessage.success(`已添加类型「${r.type.label}」`);
+      await load();
+    }
+  } catch {
+    /* 取消 */
   }
 }
 
@@ -855,7 +930,12 @@ const detail = ref<any>(null);
 /** 详情载荷里 fullAccess 缺省视为可见（旧缓存 / 后端未升级时不至于把内容全锁掉） */
 const full = computed(() => detail.value?.fullAccess !== false);
 const minutesDraft = ref('');
-const MODE_LABEL: Record<string, string> = { BOTH: '群发 + 私发', GROUP: '只发群', DM: '只私发' };
+const MODE_LABEL: Record<string, string> = {
+  BOTH: '群发 + 私发',
+  GROUP: '只发群',
+  DM: '只私发',
+  NONE: '不发消息通知',
+};
 
 async function openDetail(id: string) {
   detailVisible.value = true;
@@ -1281,7 +1361,7 @@ const form = ref<any>({
   participantIds: [] as string[],
   materialType: 'REPORT_WEEKLY',
   materialRequirement: '',
-  groupConversationId: null,
+  groupConversationIds: [] as string[],
   groupName: '',
   remindBeforeMinutes: 0,
   notifyMode: 'BOTH',
@@ -1344,7 +1424,11 @@ async function openCreate(row?: any) {
       participantIds: d.participantIds ?? [],
       materialType: d.materialType || 'NONE',
       materialRequirement: d.materialRequirement || '',
-      groupConversationId: d.groupConversationId || null,
+      groupConversationIds: Array.isArray(d.groupConversationIds) && d.groupConversationIds.length
+        ? d.groupConversationIds
+        : d.groupConversationId
+          ? [d.groupConversationId]
+          : [],
       groupName: d.groupName || '',
       remindBeforeMinutes: d.remindBeforeMinutes ?? 0,
       notifyMode: d.notifyMode || 'BOTH',
@@ -1366,7 +1450,7 @@ async function openCreate(row?: any) {
       projectId: null,
       slotId: null,
       autoPilot: false,
-      groupConversationId: null,
+      groupConversationIds: [],
       groupName: '',
       participantIds: [],
       notifyMode: 'BOTH',
@@ -1375,6 +1459,7 @@ async function openCreate(row?: any) {
     defaultRange();
     await onScopeChange();
   }
+  await refreshGroups();
   formVisible.value = true;
 }
 
@@ -1390,7 +1475,11 @@ async function onScopeChange() {
   form.value.type = t.type;
   form.value.materialType = t.materialType;
   form.value.materialRequirement = t.materialRequirement || '';
-  form.value.groupConversationId = t.groupConversationId || null;
+  form.value.groupConversationIds = Array.isArray(t.groupConversationIds) && t.groupConversationIds.length
+    ? t.groupConversationIds
+    : t.groupConversationId
+      ? [t.groupConversationId]
+      : [];
   form.value.groupName = t.groupName || '';
   form.value.slotId = t.slotId || null;
   form.value.autoPilot = !!t.autoPilot;
@@ -1425,9 +1514,9 @@ function onStartChange() {
   form.value.endAt = toLocalInput(new Date(s.getTime() + dur));
 }
 
-function onGroupChange(cid: any) {
-  const g = groups.value.find((x) => x.conversationId === cid);
-  form.value.groupName = g?.groupName ?? '';
+function onGroupsChange(ids: string[]) {
+  const names = (ids || []).map((cid) => groups.value.find((x) => x.conversationId === cid)?.groupName || cid);
+  form.value.groupName = names.join('、');
 }
 
 async function submit(publish: boolean) {
@@ -1455,9 +1544,13 @@ async function submit(publish: boolean) {
     participantIds: f.participantIds,
     materialType: f.materialType,
     materialRequirement: f.materialRequirement,
-    groupConversationId: f.groupConversationId,
+    groupConversationIds: Array.isArray(f.groupConversationIds) ? f.groupConversationIds : [],
+    groupNames: (Array.isArray(f.groupConversationIds) ? f.groupConversationIds : []).map(
+      (cid: string) => groups.value.find((x) => x.conversationId === cid)?.groupName || cid,
+    ),
+    groupConversationId: (f.groupConversationIds || [])[0] || null,
     groupName: f.groupName,
-    remindEnabled: true,
+    remindEnabled: f.notifyMode !== 'NONE',
     remindBeforeMinutes: Number(f.remindBeforeMinutes) || 0,
     notifyMode: f.notifyMode || 'BOTH',
     minutesWriterId: f.minutesWriterId || null,
@@ -1521,8 +1614,7 @@ async function cancel(r: any) {
 }
 
 onMounted(async () => {
-  await loadRefs();
-  await loadMyStats();
+  await Promise.all([loadRefs(), loadMeetingTypes(), loadMyStats()]);
   await load();
   if (tab.value === 'groups') await loadGroupConfig();
   await applyRoute();
@@ -1591,10 +1683,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscFocus));
   flex-direction: column;
   gap: 10px;
 }
-.scope-bar {
+.scope-bar,
+.type-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  align-items: center;
+}
+.type-tabs {
+  width: 100%;
 }
 .kw {
   max-width: 320px;

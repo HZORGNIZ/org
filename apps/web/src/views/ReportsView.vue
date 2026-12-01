@@ -452,7 +452,7 @@
               </el-option>
             </el-select>
             <div v-if="weeklyGroups.length" class="muted weekly-g-tip">按周报原文直发到选中的群（带姓名·部门抬头）；同周重复提交会按最新全文再发一次</div>
-            <div v-else class="muted weekly-g-tip">没有可选的关联群：你所在的项目还未在「项目设置」里绑定钉钉群</div>
+            <div v-else class="muted weekly-g-tip">没有可选的关联群：请到「AI 管理 → AI 提醒群」维护可发送的钉钉群</div>
           </div>
         </div>
         <template #footer>
@@ -992,14 +992,13 @@ async function genWeeklyDraft() {
   }
 }
 
-// ---- 周报同步发群（需求 6）：候选群 = 我参与项目已绑定的钉钉群 + 周期位群 ----
+// ---- 周报同步发群：候选群实时取自 AI 管理「AI 提醒群」----
 const weeklySendGroup = ref(false);
 const weeklyGroupIds = ref<string[]>([]);
 const weeklyGroups = ref<{ conversationId: string; groupName: string; projectNames: string[] }[]>([]);
 const weeklyGroupsLoading = ref(false);
 
 async function loadWeeklyGroups() {
-  if (weeklyGroups.value.length) return; // 同一页内候选群基本不变，拉过一次就复用
   weeklyGroupsLoading.value = true;
   try {
     weeklyGroups.value = await meetingsApi.groupOptions();

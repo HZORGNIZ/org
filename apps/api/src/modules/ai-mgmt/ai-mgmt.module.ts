@@ -8,5 +8,6 @@ import { AiMgmtService } from './ai-mgmt.service';
   imports: [IntegrationsModule],
   controllers: [AiMgmtController],
   providers: [AiMgmtService, PrismaService],
+  exports: [AiMgmtService],
 })
 export class AiMgmtModule {}

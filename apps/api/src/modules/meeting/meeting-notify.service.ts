@@ -66,7 +66,8 @@ interface NotifyMeeting {
   materialDeadline: Date | null;
   groupConversationId: string | null;
   groupName: string | null;
-  notifyMode: string; // BOTH / GROUP / DM（只约束钉钉，站内信始终写）
+  groupConversationIds?: string[] | null;
+  notifyMode: string; // BOTH / GROUP / DM / NONE
   minutesWriterId: string | null;
   autoCreated: boolean;
   draftNudgeSentAt: Date | null;
@@ -305,10 +306,22 @@ export class MeetingNotifyService {
     return { ready, missing };
   }
 
+  /** 会议要通知的钉钉群列表（多选 + 兼容主字段） */
+  private groupTargets(m: NotifyMeeting): { conversationId: string; name: string }[] {
+    const ids = [...(Array.isArray(m.groupConversationIds) ? m.groupConversationIds : [])];
+    if (m.groupConversationId && !ids.includes(m.groupConversationId)) ids.unshift(m.groupConversationId);
+    const uniq = [...new Set(ids.filter(Boolean))];
+    if (!uniq.length) return [];
+    const parts = (m.groupName || '').split('、').map((s) => s.trim()).filter(Boolean);
+    return uniq.map((conversationId, i) => ({
+      conversationId,
+      name: parts[i] || (uniq.length === 1 ? m.groupName || conversationId : conversationId),
+    }));
+  }
+
   /**
-   * 发布通知：群（若配了群）+ 逐人私聊邀请 + 站内信
-   * - 群通知幂等看 groupNotifiedAt；邀请无独立幂等字段，由调用方「仅 DRAFT→SCHEDULED 时触发」保证一次
-   * - notifyMode：GROUP 只发群不私聊、DM 只私聊不发群、BOTH 为默认（保持历史行为）；站内信不受此影响
+   * 发布通知：群（可多选）+ 逐人私聊邀请 + 站内信
+   * - notifyMode：GROUP 只发群 / DM 只私聊 / BOTH 默认 / NONE 不发任何消息通知（含站内信）
    */
   async onPublish(id: string, opts: { dryRun?: boolean; force?: boolean } = {}): Promise<NotifyReport> {
     const m = await this.loadMeeting(id);
@@ -317,36 +330,52 @@ export class MeetingNotifyService {
     const attendees = await this.attendees(id);
     const names = attendees.map((a) => a.name);
     const mode = (m.notifyMode || 'BOTH').toUpperCase();
-
     const report: NotifyReport = { kind: 'GROUP', meetingId: id, title: m.title, dryRun, dms: [], notified: 0 };
 
-    // 1) 群通知（mode=DM 时跳过）
-    if (m.groupConversationId && mode !== 'DM') {
+    if (mode === 'NONE') {
+      report.skipped = true;
+      report.reason = '本场会议选择了「不发消息通知」';
+      this.logger.log(`会议发布跳过通知「${m.title}」（notifyMode=NONE）`);
+      return report;
+    }
+
+    // 1) 群通知（可多群；mode=DM 时跳过）
+    const targets = mode === 'DM' ? [] : this.groupTargets(m);
+    if (targets.length) {
       if (m.groupNotifiedAt && !opts.force) {
-        report.group = { to: m.groupName || m.groupConversationId, via: 'group', sent: false, text: '', error: '本会议群通知已发送过' };
+        report.group = { to: targets.map((t) => t.name).join('、'), via: 'group', sent: false, text: '', error: '本会议群通知已发送过' };
       } else {
         const text = this.textGroup(m, names);
-        if (dryRun) {
-          report.group = { to: m.groupName || m.groupConversationId, via: 'group', sent: false, text };
-        } else {
-          const r = await this.dm.sendGroup(m.groupConversationId, text);
-          report.group = { to: m.groupName || m.groupConversationId, via: 'group', sent: r.ok, text, error: r.error };
-          if (r.ok) {
-            await this.prisma.meeting.update({ where: { id }, data: { groupNotifiedAt: new Date() } });
-            this.logger.log(`会议通知已发群「${m.groupName || m.groupConversationId}」（${m.title}）`);
-          } else {
-            this.logger.warn(`会议通知群发失败（${m.groupName || m.groupConversationId}）: ${r.error}`);
+        let anyOk = false;
+        const labels: string[] = [];
+        for (const t of targets) {
+          if (dryRun) {
+            labels.push(t.name);
+            anyOk = true;
+            continue;
           }
+          const r = await this.dm.sendGroup(t.conversationId, text);
+          labels.push(t.name);
+          if (r.ok) {
+            anyOk = true;
+            this.logger.log(`会议通知已发群「${t.name}」（${m.title}）`);
+          } else {
+            this.logger.warn(`会议通知群发失败（${t.name}）: ${r.error}`);
+          }
+        }
+        report.group = { to: labels.join('、'), via: 'group', sent: anyOk, text };
+        if (!dryRun && anyOk) {
+          await this.prisma.meeting.update({ where: { id }, data: { groupNotifiedAt: new Date() } });
         }
       }
     }
 
     // 2) 邀请私聊（除主持人本人；mode=GROUP 时跳过）
     const invitees = mode === 'GROUP' ? [] : attendees.filter((a) => a.id !== m.ownerId);
-    report.dms = await this.sendDms(invitees, (u) => this.textInvite(m), dryRun);
+    report.dms = await this.sendDms(invitees, () => this.textInvite(m), dryRun);
     report.notified = report.dms.filter((d) => d.sent).length;
 
-    // 3) 站内信（含主持人自己，便于列表跳转）
+    // 3) 站内信（含主持人自己）
     if (!dryRun) {
       await this.notifyInApp(
         attendees.map((a) => a.id),
@@ -365,6 +394,7 @@ export class MeetingNotifyService {
     if (!m) return this.empty('START', id, '(会议不存在)', opts);
     const dryRun = !!opts.dryRun;
     const report: NotifyReport = { kind: 'START', meetingId: id, title: m.title, dryRun, dms: [], notified: 0 };
+    if ((m.notifyMode || '').toUpperCase() === 'NONE') return { ...report, skipped: true, reason: '本场会议选择了「不发消息通知」' };
     if (m.status === 'CANCELLED') return { ...report, skipped: true, reason: '会议已取消，不发开始提醒' };
     if (m.startNotifiedAt && !opts.force) return { ...report, skipped: true, reason: '开始提醒已发送过' };
 
@@ -383,19 +413,26 @@ export class MeetingNotifyService {
     return report;
   }
 
-  /** 取消通知：群 + 私聊 + 站内信 */
+  /** 取消通知：群（可多选）+ 私聊 + 站内信 */
   async onCancel(id: string, opts: { dryRun?: boolean } = {}): Promise<NotifyReport> {
     const m = await this.loadMeeting(id);
     if (!m) return this.empty('CANCEL', id, '(会议不存在)', opts);
     const dryRun = !!opts.dryRun;
     const report: NotifyReport = { kind: 'CANCEL', meetingId: id, title: m.title, dryRun, dms: [], notified: 0 };
-    if (m.groupConversationId) {
+    if ((m.notifyMode || '').toUpperCase() === 'NONE') return { ...report, skipped: true, reason: '本场会议选择了「不发消息通知」' };
+    const targets = this.groupTargets(m);
+    if (targets.length) {
       const text = this.textCancel(m);
-      if (dryRun) report.group = { to: m.groupName || m.groupConversationId, via: 'group', sent: false, text };
-      else {
-        const r = await this.dm.sendGroup(m.groupConversationId, text);
-        report.group = { to: m.groupName || m.groupConversationId, via: 'group', sent: r.ok, text, error: r.error };
+      let anyOk = false;
+      for (const t of targets) {
+        if (dryRun) {
+          anyOk = true;
+          continue;
+        }
+        const r = await this.dm.sendGroup(t.conversationId, text);
+        if (r.ok) anyOk = true;
       }
+      report.group = { to: targets.map((t) => t.name).join('、'), via: 'group', sent: anyOk, text };
     }
     const attendees = await this.attendees(id);
     report.dms = await this.sendDms(attendees.filter((a) => a.id !== m.ownerId), () => this.textCancel(m), dryRun);
@@ -413,25 +450,35 @@ export class MeetingNotifyService {
     const dryRun = !!opts.dryRun;
     const report: NotifyReport = { kind: 'MINUTES', meetingId: id, title: m.title, dryRun, dms: [], notified: 0 };
     if (!(m.minutes ?? '').trim()) return { ...report, skipped: true, reason: '纪要正文为空，未发送' };
+    if ((m.notifyMode || '').toUpperCase() === 'NONE') return { ...report, skipped: true, reason: '本场会议选择了「不发消息通知」' };
     // 已发过且自那以后没改过纪要 → 不重推；改过纪要（minutesEditedAt 更新）则视为新版本，允许再发
     const alreadySent = !!m.minutesSentAt && !opts.force && (!m.minutesEditedAt || m.minutesSentAt >= m.minutesEditedAt);
     if (alreadySent) return { ...report, skipped: true, reason: `纪要已于 ${fmtBeijing(m.minutesSentAt!)} 发过，修改后才可再发（或用重发按钮）` };
-    if (!m.groupConversationId) return { ...report, skipped: true, reason: '本会议未配置通知群，纪要未群发' };
+    const targets = this.groupTargets(m);
+    if (!targets.length) return { ...report, skipped: true, reason: '本会议未配置通知群，纪要未群发' };
 
     const text = this.textMinutes(m);
     if (dryRun) {
-      report.group = { to: m.groupName || m.groupConversationId, via: 'group', sent: false, text };
+      report.group = { to: targets.map((t) => t.name).join('、'), via: 'group', sent: false, text };
       return report;
     }
-    const r = await this.dm.sendGroup(m.groupConversationId, text);
-    report.group = { to: m.groupName || m.groupConversationId, via: 'group', sent: r.ok, text, error: r.error };
-    if (r.ok) {
+    let anyOk = false;
+    let lastErr: string | undefined;
+    for (const t of targets) {
+      const r = await this.dm.sendGroup(t.conversationId, text);
+      if (r.ok) {
+        anyOk = true;
+        this.logger.log(`会议纪要已发群「${t.name}」（${m.title}）`);
+      } else {
+        lastErr = r.error;
+        this.logger.warn(`会议纪要群发失败（${t.name}）: ${r.error}`);
+      }
+    }
+    report.group = { to: targets.map((t) => t.name).join('、'), via: 'group', sent: anyOk, text, error: anyOk ? undefined : lastErr };
+    if (anyOk) {
       await this.prisma.meeting.update({ where: { id }, data: { minutesSentAt: new Date() } });
       const attendees = await this.attendees(id);
       await this.notifyInApp(attendees.map((a) => a.id), `会议纪要发布：《${m.title}》`, '纪要与待办已生成，点击查看完成进度', this.routeLink(id));
-      this.logger.log(`会议纪要已发群「${m.groupName || m.groupConversationId}」（${m.title}）`);
-    } else {
-      this.logger.warn(`会议纪要群发失败（${m.groupName || m.groupConversationId}）: ${r.error}`);
     }
     return report;
   }

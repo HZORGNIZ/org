@@ -25,10 +25,28 @@ export class MeetingController {
     return this.meeting.template(this.actor(user), { scope, deptId, projectId });
   }
 
-  /** 可选钉钉群候选（各项目已绑定的群 + 周期位上的群） */
+  /** 可选钉钉群候选：实时取自 AI 管理「AI 提醒群」聚合列表 */
   @Get('group-options')
   groupOptions(@CurrentUser() user: CurrentUserPayload) {
     return this.meeting.groupOptions(this.actor(user));
+  }
+
+  /** 会议类型（内置 + 自定义），供列表 Tab 与发起表单 */
+  @Get('types')
+  listTypes() {
+    return this.meeting.listMeetingTypes();
+  }
+
+  /** 新增自定义会议类型 */
+  @Post('types')
+  addType(@Body() body: { label?: string }) {
+    return this.meeting.addMeetingType(String(body?.label || ''));
+  }
+
+  /** 删除自定义会议类型 */
+  @Delete('types/:code')
+  removeType(@Param('code') code: string) {
+    return this.meeting.removeMeetingType(code);
   }
 
   /** 关联群配置读取：{ canManageCompany, company, departments[] } */

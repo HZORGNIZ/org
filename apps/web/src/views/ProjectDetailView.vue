@@ -115,19 +115,73 @@
         <span class="muted">{{ fmt(nextMeeting.startAt, 'MM-DD HH:mm') }} · {{ nextMeeting.ownerName || '' }}</span>
         <el-button text type="primary" size="small">会议详情 →</el-button>
       </div>
-      <div class="page-card rules-card">
+      <!-- AI 项目分析：全宽置顶，不再左右分栏 -->
+      <div class="page-card health-card">
         <div class="block-title-row">
-          <span class="block-title">项目规则</span>
-          <span class="muted rules-meta">{{ rules.length }} 条 · 应阅 {{ roster?.total ?? membersWithOwner.length }} 人</span>
+          <span class="block-title">AI 项目分析</span>
+          <el-tag v-if="project.healthLevel" :class="['health-badge', healthLevelClass]" size="small" effect="dark">
+            {{ healthLevelLabel }}
+          </el-tag>
+          <span v-else class="muted">尚未分析</span>
+          <el-button text type="primary" size="small" :loading="analyzing" @click="analyzeHealth">重新分析</el-button>
+        </div>
+        <div class="health-progress">
+          <span class="muted">完成度</span>
+          <el-progress :percentage="project.completionPercent ?? 0" :stroke-width="10" />
+        </div>
+        <div v-if="project.healthSummary" class="health-summary">{{ project.healthSummary }}</div>
+        <div class="health-cols" v-if="healthRisks.length || healthSuggestions.length">
+          <div v-if="healthRisks.length" class="health-block">
+            <div class="health-block-title">风险</div>
+            <ul class="health-list"><li v-for="(r, i) in healthRisks" :key="'r'+i">{{ r }}</li></ul>
+          </div>
+          <div v-if="healthSuggestions.length" class="health-block">
+            <div class="health-block-title">建议</div>
+            <ul class="health-list"><li v-for="(s, i) in healthSuggestions" :key="'s'+i">{{ s }}</li></ul>
+          </div>
+        </div>
+        <div v-if="project.healthAnalyzedAt" class="muted health-meta">分析时间：{{ fmt(project.healthAnalyzedAt, 'YYYY-MM-DD HH:mm') }}</div>
+      </div>
+
+      <!-- 最新进展：规则 + 项目纪要 + 群聊进展统一时间轴（穿插展示，颜色标签区分） -->
+      <div ref="updatesCardRef" class="page-card timeline-card" v-loading="loading || noteLoading">
+        <div class="block-title-row">
+          <span class="block-title">最新进展</span>
+          <span class="muted rules-meta">项目纪要时间轴 · {{ timelineTotal }} 条</span>
           <span class="rules-ops">
-            <el-button v-if="canPublishRule" text type="primary" size="small" @click="openRuleDialog(null)">＋ 发布规则</el-button>
+            <el-dropdown v-if="canPostNote || canPublishRule" trigger="click" @command="onPublishCommand">
+              <el-button type="primary" size="small" circle title="发布项目纪要">
+                <el-icon><Plus /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="canPublishRule" command="RULE">规则（需已阅）</el-dropdown-item>
+                  <el-dropdown-item v-if="canPostNote" command="PROGRESS">项目进度</el-dropdown-item>
+                  <el-dropdown-item v-if="canPostNote" command="REPORT">汇报内容</el-dropdown-item>
+                  <el-dropdown-item v-if="canPostNote" command="NOTE">项目备注</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
             <el-button text size="small" @click="toggleRoster">{{ rosterOpen ? '收起名单' : '已阅名单' }}</el-button>
+            <el-button text type="primary" size="small" :loading="refreshing" @click="refresh">刷新</el-button>
           </span>
+        </div>
+
+        <div v-if="unreadRuleCount > 0" class="note-nudge stale">
+          有 {{ unreadRuleCount }} 条规则待你确认已阅
+        </div>
+        <div v-else class="note-nudge" :class="{ stale: noteStaleDays >= 7 }">
+          <template v-if="noteStaleDays >= 7">
+            ⚠️ 本项目已 {{ noteStaleDays >= 999 ? '长期' : noteStaleDays + ' 天' }}未更新项目纪要。请项目负责人（{{ project?.owner?.name || '组长' }}）组织成员发布纪要——纪要会自动同步到项目钉钉群。
+          </template>
+          <template v-else>
+            📌 项目纪要（含规则）与群聊进展按时间穿插；点右上角 ＋ 即可发布。群聊总结每天自动生成，可拖拽合并。
+          </template>
         </div>
 
         <div v-if="rosterOpen" class="rules-roster" v-loading="rosterLoading">
           <div class="roster-col">
-            <div class="roster-h">已阅 {{ roster?.readCount ?? 0 }} 人</div>
+            <div class="roster-h">已阅 {{ roster?.readCount ?? 0 }} 人 · 应阅 {{ roster?.total ?? membersWithOwner.length }} 人</div>
             <span v-for="u in roster?.read || []" :key="u.id" class="roster-chip read">{{ u.name }}</span>
             <span v-if="!roster?.read?.length" class="muted">暂无</span>
           </div>
@@ -138,224 +192,163 @@
           </div>
         </div>
 
-        <div v-if="!rules.length" class="muted rules-empty">
-          {{ canPublishRule ? '还没有项目规则，点右上角「＋ 发布规则」写下第一条（成员会收到站内信）' : '负责人还未发布项目规则' }}
-        </div>
-        <div v-for="r in rules" :key="r.id" class="rule-item">
-          <div class="rule-head">
-            <span class="rule-title">{{ r.title }}</span>
-            <el-tag size="small" :type="r.ackedByMe ? 'success' : 'warning'" effect="plain">
-              {{ r.acks.length }}/{{ roster?.total ?? membersWithOwner.length }} 已阅
-            </el-tag>
-          </div>
-          <div class="rule-by muted">
-            {{ r.author?.name || '—' }} 发布于 {{ fmt(r.publishedAt, 'YYYY-MM-DD HH:mm') }}
-            <template v-if="r.updatedAt"> · 修订于 {{ fmt(r.updatedAt, 'YYYY-MM-DD HH:mm') }}</template>
-          </div>
-          <div class="rule-body"><MarkdownView :content="r.content" /></div>
-          <div class="rule-acks" v-if="r.acks.length">
-            <span v-for="a in r.acks" :key="a.id" class="ack-chip" :title="a.note || ''">
-              {{ a.name }}<i v-if="a.note">：{{ a.note }}</i>
-            </span>
-          </div>
-          <div class="rule-foot">
-            <template v-if="r.ackedByMe">
-              <span class="acked-hint">✓ 你已阅<template v-if="myAckNote(r)">：{{ myAckNote(r) }}</template>（已阅不可撤回）</span>
-            </template>
-            <template v-else>
-              <el-input
-                v-model="ackNotes[r.id]"
-                size="small"
-                class="ack-note"
-                maxlength="200"
-                placeholder="可附一句说明（选填）"
-              />
-              <el-button size="small" type="primary" :loading="ackingId === r.id" @click="ackRuleNow(r)">我已阅</el-button>
-            </template>
-            <span class="rule-ops" v-if="canPublishRule">
-              <el-button text size="small" @click="openRuleDialog(r)">编辑</el-button>
-              <el-button text size="small" type="danger" @click="removeRule(r)">删除</el-button>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 项目纪要（进度/汇报/备注）：规则旁的轻量信息发布，成员/负责人/管理员均可发，时间倒序可收起 -->
-      <div class="page-card notes-card" v-loading="noteLoading">
-        <div class="block-title-row">
-          <span class="block-title">项目纪要</span>
-          <span class="muted rules-meta">{{ notesTotal }} 条</span>
-          <span class="rules-ops">
-            <el-button v-if="canPostNote" text type="primary" size="small" @click="openNoteDialog(null)">＋ 发布纪要</el-button>
-            <el-button text size="small" @click="collapseAllNotes">收起全部</el-button>
-          </span>
-        </div>
-        <!-- 纪要督促条：常规提示；超过 7 天未更新变橙色警示，点名负责人 -->
-        <div class="note-nudge" :class="{ stale: noteStaleDays >= 7 }">
-          <template v-if="noteStaleDays >= 7">
-            ⚠️ 本项目已 {{ noteStaleDays >= 999 ? '长期' : noteStaleDays + ' 天' }}未更新项目纪要。请项目负责人（{{ project?.owner?.name || '组长' }}）组织成员发布纪要——纪要会自动同步到项目钉钉群。
-          </template>
-          <template v-else>
-            📌 请项目负责人每次进来后发布/更新项目纪要（或安排成员撰写），纪要会自动同步到项目钉钉群并通知全体成员。
-          </template>
-        </div>
         <div class="note-chips">
-          <span class="note-chip" :class="{ on: noteFilter === 'ALL' }" @click="noteFilter = 'ALL'">全部 {{ notesTotal }}</span>
+          <span class="note-chip" :class="{ on: tlFilter === 'ALL' }" @click="tlFilter = 'ALL'">全部 {{ timelineTotal }}</span>
           <span
-            v-for="k in NOTE_KINDS"
-            :key="k.key"
+            v-for="f in TL_FILTERS"
+            :key="f.key"
             class="note-chip"
-            :class="{ on: noteFilter === k.key }"
-            @click="noteFilter = k.key"
+            :class="{ on: tlFilter === f.key, ['chip-' + f.key.toLowerCase()]: true }"
+            @click="tlFilter = f.key"
           >
-            {{ k.label }} {{ noteCounts[k.key] ?? 0 }}
+            {{ f.label }} {{ tlCounts[f.key] ?? 0 }}
           </span>
         </div>
-        <div v-if="!visibleNotes.length" class="muted rules-empty">
-          {{ canPostNote ? '还没有纪要，点右上角「＋ 发布纪要」记录第一条' : '项目里还没有纪要' }}
+
+        <div v-if="!visibleTimeline.length" class="muted rules-empty">
+          {{ canPostNote || canPublishRule ? '还没有内容，点右上角 ＋ 发布第一条项目纪要' : '暂无进展与项目纪要' }}
         </div>
-        <div v-for="(n, ni) in visibleNotes" :key="n.id" class="note-item" :class="{ open: !!noteExpanded[n.id] }">
-          <div class="note-head" @click="toggleNote(n.id)">
-            <el-tag size="small" :type="noteKindTag(n.kind)" effect="dark">{{ noteKindLabel(n.kind) }}</el-tag>
-            <el-tag v-if="ni === 0 && noteFilter === 'ALL'" size="small" type="danger" effect="light">最新</el-tag>
-            <span class="note-title">{{ n.title }}</span>
-            <span class="note-caret muted">{{ noteExpanded[n.id] ? '收起 ▴' : '展开 ▾' }}</span>
-          </div>
-          <div class="rule-by muted">
-            {{ n.author?.name || '—' }} 发布于 {{ fmt(n.publishedAt, 'YYYY-MM-DD HH:mm') }}
-            <template v-if="n.updatedAt"> · 修订于 {{ fmt(n.updatedAt, 'YYYY-MM-DD HH:mm') }}</template>
-          </div>
-          <div v-if="noteExpanded[n.id]" class="rule-body"><MarkdownView :content="n.content" /></div>
-          <div v-if="noteExpanded[n.id] && n.canManage" class="note-ops">
-            <el-button text size="small" @click="openNoteDialog(n)">编辑</el-button>
-            <el-button text size="small" type="danger" @click="removeNote(n)">删除</el-button>
+
+        <div class="tl">
+          <div
+            v-for="(item, ti) in visibleTimeline"
+            :key="item.key"
+            class="tl-item"
+            :class="[
+              'kind-' + item.kind.toLowerCase(),
+              {
+                open: !!tlExpanded[item.key],
+                unread: item.kind === 'RULE' && !item.raw.ackedByMe,
+                fresh: item.bucket === 'update' && isToday(item.raw.createdAt),
+                converted: item.bucket === 'update' && !!item.raw.taskId,
+                dragging: item.bucket === 'update' && merge.isDragging(item.raw),
+                'drag-over': item.bucket === 'update' && merge.isDragOver(item.raw),
+              },
+            ]"
+            :draggable="item.bucket === 'update' && !isTouchDevice"
+            :data-merge-key="item.bucket === 'update' ? item.raw.id : undefined"
+            @dragstart="item.bucket === 'update' && merge.onDragStart($event, item.raw)"
+            @dragover="item.bucket === 'update' && merge.onDragOver($event, item.raw)"
+            @dragleave="item.bucket === 'update' && merge.onDragLeave(item.raw)"
+            @drop="item.bucket === 'update' && merge.onDrop($event, item.raw)"
+            @dragend="item.bucket === 'update' && merge.onDragEnd()"
+            @touchstart="item.bucket === 'update' && merge.onTouchStart($event, item.raw)"
+            @touchmove="item.bucket === 'update' && merge.onTouchMove($event)"
+            @touchend="item.bucket === 'update' && merge.onTouchEnd()"
+            @touchcancel="item.bucket === 'update' && merge.onTouchCancel()"
+          >
+            <div class="tl-rail"><span class="tl-dot"></span></div>
+            <div class="tl-main">
+              <div class="tl-head" @click="toggleTl(item.key)">
+                <el-tag size="small" :type="item.tagType" :effect="item.tagEffect">{{ item.label }}</el-tag>
+                <el-tag v-if="ti === 0 && tlFilter === 'ALL'" size="small" type="danger" effect="light">最新</el-tag>
+                <el-tag
+                  v-if="item.kind === 'RULE'"
+                  size="small"
+                  :type="item.raw.ackedByMe ? 'success' : 'warning'"
+                  effect="plain"
+                >
+                  {{ item.raw.acks?.length || 0 }}/{{ roster?.total ?? membersWithOwner.length }} 已阅
+                </el-tag>
+                <span v-if="item.title" class="tl-title">{{ item.title }}</span>
+                <span class="tl-time muted">{{ item.timeText }}</span>
+                <span class="note-caret muted">{{ tlExpanded[item.key] ? '收起 ▴' : '展开 ▾' }}</span>
+              </div>
+              <div v-if="item.byline" class="rule-by muted">{{ item.byline }}</div>
+
+              <template v-if="tlExpanded[item.key]">
+                <!-- 规则：正文 + 已阅操作 -->
+                <template v-if="item.kind === 'RULE'">
+                  <div class="rule-body"><MarkdownView :content="item.raw.content" /></div>
+                  <div class="rule-acks" v-if="item.raw.acks?.length">
+                    <span v-for="a in item.raw.acks" :key="a.id" class="ack-chip" :title="a.note || ''">
+                      {{ a.name }}<i v-if="a.note">：{{ a.note }}</i>
+                    </span>
+                  </div>
+                  <div class="rule-foot">
+                    <template v-if="item.raw.ackedByMe">
+                      <span class="acked-hint">✓ 你已阅<template v-if="myAckNote(item.raw)">：{{ myAckNote(item.raw) }}</template>（已阅不可撤回）</span>
+                    </template>
+                    <template v-else>
+                      <el-input
+                        v-model="ackNotes[item.raw.id]"
+                        size="small"
+                        class="ack-note"
+                        maxlength="200"
+                        placeholder="可附一句说明（选填）"
+                        @click.stop
+                      />
+                      <el-button size="small" type="primary" :loading="ackingId === item.raw.id" @click.stop="ackRuleNow(item.raw)">我已阅</el-button>
+                    </template>
+                    <span class="rule-ops" v-if="canPublishRule">
+                      <el-button text size="small" @click.stop="openRuleDialog(item.raw)">编辑</el-button>
+                      <el-button text size="small" type="danger" @click.stop="removeRule(item.raw)">删除</el-button>
+                    </span>
+                  </div>
+                </template>
+
+                <!-- 项目纪要（进度/汇报/备注） -->
+                <template v-else-if="item.bucket === 'note'">
+                  <div class="rule-body"><MarkdownView :content="item.raw.content" /></div>
+                  <div v-if="item.raw.canManage" class="note-ops">
+                    <el-button text size="small" @click.stop="openNoteDialog(item.raw)">编辑</el-button>
+                    <el-button text size="small" type="danger" @click.stop="removeNote(item.raw)">删除</el-button>
+                  </div>
+                </template>
+
+                <!-- 群聊/手动/日报进展 -->
+                <template v-else>
+                  <div class="update-head tl-update-ops">
+                    <el-tag v-if="item.raw.taskId" class="update-converted" size="small" type="primary" effect="dark" @click.stop="openLinkedTask(item.raw.taskId)">
+                      已转为任务
+                    </el-tag>
+                    <el-button class="update-convert" text type="primary" size="small" @click.stop="openConvertDialog(item.raw)">
+                      ＋ 转为任务
+                    </el-button>
+                  </div>
+                  <MarkdownView class="update-content" :content="item.raw.content" />
+                </template>
+              </template>
+            </div>
           </div>
         </div>
-        <div v-if="hiddenNoteCount > 0" class="note-more" @click="noteLimit += 10">展开更早的 {{ hiddenNoteCount }} 条</div>
+
+        <div v-if="hiddenTlCount > 0" class="note-more" @click="tlLimit += 10">展开更早的 {{ hiddenTlCount }} 条</div>
       </div>
 
-        <div class="detail-grid" v-loading="loading">
-        <!-- 主栏：最近进展（后端返回全量，前端本地分页；同项目内可拖拽/长按拖拽到另一条上合并） -->
-        <div ref="updatesCardRef" class="page-card">
-          <div class="block-title-row">
-            <span class="block-title">最近进展</span>
-            <span class="muted merge-tip">拖动一条进展到另一条上可合并（移动端长按）</span>
-            <el-button text type="primary" size="small" :loading="refreshing" @click="refresh">刷新</el-button>
+      <!-- 时间计划 / 需求文档：全宽次要信息，不再与进展左右并排 -->
+      <div class="overview-meta">
+        <div class="page-card">
+          <div class="block-title">时间计划</div>
+          <div class="plan-dates muted">
+            <span>{{ fmt(project.startDate, 'YYYY-MM-DD') || '未设定' }}</span>
+            <span class="plan-arrow">→</span>
+            <span>{{ fmt(project.endDate, 'YYYY-MM-DD') || '未设定' }}</span>
+            <el-tag v-if="remainingDays != null" size="small" :type="remainingDays < 0 ? 'danger' : remainingDays <= 7 ? 'warning' : 'success'" effect="plain">
+              {{ remainingDays < 0 ? `已逾期 ${-remainingDays} 天` : `剩 ${remainingDays} 天` }}
+            </el-tag>
           </div>
-          <template v-if="pagedUpdates.length">
-            <div
-              v-for="u in pagedUpdates"
-              :key="u.id"
-              class="update-item"
-              :class="{ fresh: isToday(u.createdAt), converted: !!u.taskId, dragging: merge.isDragging(u), 'drag-over': merge.isDragOver(u) }"
-              :draggable="!isTouchDevice"
-              :data-merge-key="u.id"
-              @dragstart="merge.onDragStart($event, u)"
-              @dragover="merge.onDragOver($event, u)"
-              @dragleave="merge.onDragLeave(u)"
-              @drop="merge.onDrop($event, u)"
-              @dragend="merge.onDragEnd()"
-              @touchstart="merge.onTouchStart($event, u)"
-              @touchmove="merge.onTouchMove($event)"
-              @touchend="merge.onTouchEnd()"
-              @touchcancel="merge.onTouchCancel()"
-            >
-              <div class="update-head">
-                <span class="update-time">{{ updateDate(u) }}</span>
-                <el-tag v-if="u.source === 'AI_GROUP'" size="small" type="info" effect="plain">群聊自动总结</el-tag>
-                <el-tag v-else-if="u.source === 'MANUAL'" size="small" type="warning" effect="plain">手动记录</el-tag>
-                <el-tag v-else-if="u.source === 'DAILY_REPORT'" size="small" type="primary" effect="plain">日报</el-tag>
-                <el-tag v-if="u.taskId" class="update-converted" size="small" type="primary" effect="dark" @click.stop="openLinkedTask(u.taskId)">
-                  已转为任务
-                </el-tag>
-                <el-button class="update-convert" text type="primary" size="small" @click="openConvertDialog(u)">
-                  ＋ 转为任务
-                </el-button>
-              </div>
-              <MarkdownView class="update-content" :content="u.content" />
+          <div class="block-title-row">
+            <span class="block-title">里程碑</span>
+            <el-tag v-if="project.skipMilestone" size="small" type="info" effect="plain">创建人已确认不需要</el-tag>
+          </div>
+          <div class="milestone-list">
+            <div v-if="!(project.milestones || []).length" class="muted" style="padding: 6px 0">{{ project.skipMilestone ? '创建人已确认：本项目确定不需要里程碑' : '暂无里程碑' }}</div>
+            <div v-for="ms in project.milestones || []" :key="ms.id" class="milestone-row">
+              <el-checkbox :model-value="isMilestoneDone(ms)" :disabled="true" />
+              <span class="ms-name">{{ ms.name }}</span>
+              <span class="muted ms-date">{{ fmt(ms.dueDate, 'MM-DD') }}</span>
             </div>
-            <!-- 分页：全量进展本地分页，每页 10 条 -->
-            <el-pagination
-              v-if="updateTotal > UPDATE_PAGE_SIZE"
-              class="update-pager"
-              size="small"
-              background
-              layout="prev, pager, next, total"
-              :total="updateTotal"
-              :page-size="UPDATE_PAGE_SIZE"
-              :current-page="updatePage"
-              @current-change="changeUpdatePage"
-            />
-          </template>
-          <div v-else class="muted empty">
-            暂无进展总结。每天 12:00 / 17:00 / 22:00 自动抓取钉钉群消息，抓到新消息即自动生成；
-            项目负责人可在右侧「项目设置」点「拉取并生成进展总结」立即生成第一份总结。
           </div>
         </div>
-
-        <!-- 侧栏：项目分析 + 时间计划 + 需求文档 + 成员，与最近进展同屏，概览一页看完重点 -->
-        <aside class="side">
-          <!-- 项目分析卡（完成度 + 健康度 + 风险 + 建议 + 重新分析） -->
-          <div class="page-card health-card">
+        <div class="page-card">
           <div class="block-title-row">
-            <span class="block-title">项目分析</span>
-            <el-tag v-if="project.healthLevel" :class="['health-badge', healthLevelClass]" size="small" effect="dark">
-              {{ healthLevelLabel }}
-            </el-tag>
-            <span v-else class="muted">尚未分析</span>
-            <el-button text type="primary" size="small" :loading="analyzing" @click="analyzeHealth">重新分析</el-button>
+            <span class="block-title">需求文档</span>
+            <el-tag v-if="project.skipRequirementDoc" size="small" type="info" effect="plain">创建人已确认不需要</el-tag>
           </div>
-          <div class="health-progress">
-            <span class="muted">完成度</span>
-            <el-progress :percentage="project.completionPercent ?? 0" :stroke-width="10" />
-          </div>
-          <div v-if="project.healthSummary" class="health-summary">{{ project.healthSummary }}</div>
-          <div v-if="healthRisks.length" class="health-block">
-            <div class="health-block-title">风险</div>
-            <ul class="health-list"><li v-for="(r, i) in healthRisks" :key="'r'+i">{{ r }}</li></ul>
-          </div>
-          <div v-if="healthSuggestions.length" class="health-block">
-            <div class="health-block-title">建议</div>
-            <ul class="health-list"><li v-for="(s, i) in healthSuggestions" :key="'s'+i">{{ s }}</li></ul>
-          </div>
-          <div v-if="project.healthAnalyzedAt" class="muted health-meta">分析时间：{{ fmt(project.healthAnalyzedAt, 'YYYY-MM-DD HH:mm') }}</div>
-          </div>
-
-          <!-- 时间计划 -->
-          <div class="page-card">
-            <div class="block-title">时间计划</div>
-            <div class="plan-dates muted">
-              <span>{{ fmt(project.startDate, 'YYYY-MM-DD') || '未设定' }}</span>
-              <span class="plan-arrow">→</span>
-              <span>{{ fmt(project.endDate, 'YYYY-MM-DD') || '未设定' }}</span>
-              <el-tag v-if="remainingDays != null" size="small" :type="remainingDays < 0 ? 'danger' : remainingDays <= 7 ? 'warning' : 'success'" effect="plain">
-                {{ remainingDays < 0 ? `已逾期 ${-remainingDays} 天` : `剩 ${remainingDays} 天` }}
-              </el-tag>
-            </div>
-            <div class="block-title-row">
-              <span class="block-title">里程碑</span>
-              <el-tag v-if="project.skipMilestone" size="small" type="info" effect="plain">创建人已确认不需要</el-tag>
-            </div>
-            <div class="milestone-list">
-              <div v-if="!(project.milestones || []).length" class="muted" style="padding: 6px 0">{{ project.skipMilestone ? '创建人已确认：本项目确定不需要里程碑' : '暂无里程碑' }}</div>
-              <div v-for="ms in project.milestones || []" :key="ms.id" class="milestone-row">
-                <el-checkbox :model-value="isMilestoneDone(ms)" :disabled="true" />
-                <span class="ms-name">{{ ms.name }}</span>
-                <span class="muted ms-date">{{ fmt(ms.dueDate, 'MM-DD') }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 需求文档（审批人必看点：未上传时也展示，附创建人豁免确认标记） -->
-          <div class="page-card">
-            <div class="block-title-row">
-              <span class="block-title">需求文档</span>
-              <el-tag v-if="project.skipRequirementDoc" size="small" type="info" effect="plain">创建人已确认不需要</el-tag>
-            </div>
-            <div v-if="(project.requirementDocIds || []).length" class="muted" style="font-size: 12px; margin-bottom: 4px">共 {{ project.requirementDocIds.length }} 份，已归入项目文档空间</div>
-            <div v-else class="muted" style="font-size: 12px">{{ project.skipRequirementDoc ? '创建人已确认：本项目确定不需要需求文档' : '尚未上传需求文档' }}</div>
-          </div>
-        </aside>
+          <div v-if="(project.requirementDocIds || []).length" class="muted" style="font-size: 12px; margin-bottom: 4px">共 {{ project.requirementDocIds.length }} 份，已归入项目文档空间</div>
+          <div v-else class="muted" style="font-size: 12px">{{ project.skipRequirementDoc ? '创建人已确认：本项目确定不需要需求文档' : '尚未上传需求文档' }}</div>
+        </div>
       </div>
 
       <!-- 项目信息（负责人 / 成员 / 项目介绍）：概览底部一行，默认收起，点击展开 -->
@@ -857,10 +850,10 @@
       <el-button size="small" type="primary" text @click="$router.push('/projects')">返回项目列表</el-button>
     </div>
 
-    <!-- 发布 / 修订项目规则弹窗（仅系统管理员或项目负责人） -->
+    <!-- 发布 / 修订规则（归入项目纪要；仅系统管理员或项目负责人；成员需已阅） -->
     <el-dialog
       v-model="ruleDialogVisible"
-      :title="ruleEditing ? '修订项目规则' : '发布项目规则'"
+      :title="ruleEditing ? '修订项目纪要 · 规则' : '发布项目纪要 · 规则'"
       width="min(96vw, 640px)"
       top="6vh"
       append-to-body
@@ -880,6 +873,7 @@
         <div v-if="ruleEditing" class="muted rule-edit-tip">
           修订不会清空已有已阅记录，也不会重新发送站内信；如需再次提醒，请删旧后重新发布。
         </div>
+        <div v-else class="muted rule-edit-tip">规则会通知成员站内信，并要求在时间轴中点「我已阅」。</div>
       </el-form>
       <template #footer>
         <el-button size="small" @click="ruleDialogVisible = false">取消</el-button>
@@ -889,10 +883,10 @@
       </template>
     </el-dialog>
 
-    <!-- 发布 / 编辑项目纪要弹窗（项目成员/负责人/管理员均可发；类型必选） -->
+    <!-- 发布 / 编辑项目纪要弹窗（进度/汇报/备注；项目成员/负责人/管理员均可发） -->
     <el-dialog
       v-model="noteDialogVisible"
-      :title="noteEditing ? '编辑纪要' : '发布项目纪要'"
+      :title="noteEditing ? '编辑项目纪要' : '发布项目纪要'"
       width="min(96vw, 640px)"
       top="6vh"
       append-to-body
@@ -900,7 +894,7 @@
     >
       <el-form label-position="top" size="small">
         <el-form-item label="类型">
-          <el-radio-group v-model="noteForm.kind">
+          <el-radio-group v-model="noteForm.kind" :disabled="!!noteEditing">
             <el-radio-button v-for="k in NOTE_KINDS" :key="k.key" :value="k.key">{{ k.label }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
@@ -1200,13 +1194,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import dayjs from 'dayjs';
 import { projectsApi, tasksApi, usersApi, departmentsApi, knowledgeApi, filesApi, documentsApi, reportsApi } from '../api';
 import { useAuthStore } from '../stores/auth';
-import { TASK_PRIORITY, TASK_STATUS, fmt, isToday, updateDate } from '../utils/format';
+import { TASK_PRIORITY, TASK_STATUS, fmt, isToday, updateDate, updateDay } from '../utils/format';
 import { isTouchDevice, useUpdateMerge } from '../utils/useUpdateMerge';
 import { docTypeMeta, docTypeOptions } from '../utils/doc-types';
 import MarkdownView from '../components/MarkdownView.vue';
@@ -1612,7 +1606,7 @@ async function toggleRoster() {
   }
 }
 
-// ---- 项目纪要（进度/汇报/备注） ----
+// ---- 项目纪要（规则 + 进度/汇报/备注）与群聊进展：统一时间轴 ----
 
 /** 纪要类型（与后端 NOTE_KINDS 保持一致）；tag 对应 el-tag 颜色 */
 const NOTE_KINDS = [
@@ -1620,23 +1614,47 @@ const NOTE_KINDS = [
   { key: 'REPORT', label: '汇报内容', tag: 'success' },
   { key: 'NOTE', label: '项目备注', tag: 'warning' },
 ] as const;
-type NoteFilter = 'ALL' | (typeof NOTE_KINDS)[number]['key'];
+type NoteKind = (typeof NOTE_KINDS)[number]['key'];
+
+/** 时间轴筛选：规则 / 纪要三类 / 群聊进展三类 */
+const TL_FILTERS = [
+  { key: 'RULE', label: '规则' },
+  { key: 'PROGRESS', label: '项目进度' },
+  { key: 'REPORT', label: '汇报内容' },
+  { key: 'NOTE', label: '项目备注' },
+  { key: 'UPDATE_AI', label: '群聊总结' },
+  { key: 'UPDATE_MANUAL', label: '手动记录' },
+  { key: 'UPDATE_DAILY', label: '日报' },
+] as const;
+type TlFilter = 'ALL' | (typeof TL_FILTERS)[number]['key'];
+type TlKind = (typeof TL_FILTERS)[number]['key'];
 
 function noteKindLabel(k: string) {
   return NOTE_KINDS.find((x) => x.key === k)?.label ?? '项目备注';
 }
-function noteKindTag(k: string): 'primary' | 'success' | 'warning' {
+function noteKindTag(k: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
   return (NOTE_KINDS.find((x) => x.key === k)?.tag ?? 'warning') as 'primary' | 'success' | 'warning';
 }
 
-const notesList = ref<any[]>([]);
-const noteCounts = ref<Record<string, number>>({});
-const noteLoading = ref(false);
-const noteFilter = ref<NoteFilter>('ALL');
-const noteLimit = ref(3); // 默认只展示最近 3 条，其余折叠
-const noteExpanded = reactive<Record<string, boolean>>({});
+type TimelineItem = {
+  key: string;
+  kind: TlKind;
+  bucket: 'rule' | 'note' | 'update';
+  at: number;
+  label: string;
+  tagType: 'primary' | 'success' | 'warning' | 'danger' | 'info';
+  tagEffect: 'dark' | 'plain' | 'light';
+  title?: string;
+  timeText: string;
+  byline?: string;
+  raw: any;
+};
 
-const notesTotal = computed(() => notesList.value.length);
+const notesList = ref<any[]>([]);
+const noteLoading = ref(false);
+const tlFilter = ref<TlFilter>('ALL');
+const tlLimit = ref(12);
+const tlExpanded = reactive<Record<string, boolean>>({});
 
 /** 发布纪要：所有项目成员 + 负责人 + 系统管理员（比规则宽松） */
 const canPostNote = computed(
@@ -1647,38 +1665,141 @@ const canPostNote = computed(
       (project.value?.members || []).some((m: any) => m.userId === auth.user!.id)),
 );
 
-const filteredNotes = computed(() =>
-  noteFilter.value === 'ALL' ? notesList.value : notesList.value.filter((n) => n.kind === noteFilter.value),
-);
-const visibleNotes = computed(() => filteredNotes.value.slice(0, noteLimit.value));
-const hiddenNoteCount = computed(() => Math.max(0, filteredNotes.value.length - noteLimit.value));
+/** 待我已阅的规则数 */
+const unreadRuleCount = computed(() => rules.value.filter((r: any) => !r.ackedByMe).length);
 
-/** 距最近一条纪要的天数（从未写过=9999；仅用于督促条警示） */
-const noteStaleDays = computed(() => {
-  const last = notesList.value[0]?.publishedAt;
-  if (!last) return 9999;
-  return Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
+function updateKindOf(u: any): TlKind {
+  if (u?.source === 'MANUAL') return 'UPDATE_MANUAL';
+  if (u?.source === 'DAILY_REPORT') return 'UPDATE_DAILY';
+  return 'UPDATE_AI';
+}
+
+function updateLabelOf(kind: TlKind) {
+  if (kind === 'UPDATE_MANUAL') return '手动记录';
+  if (kind === 'UPDATE_DAILY') return '日报';
+  return '群聊总结';
+}
+
+function updateTagOf(kind: TlKind): { type: TimelineItem['tagType']; effect: TimelineItem['tagEffect'] } {
+  if (kind === 'UPDATE_MANUAL') return { type: 'warning', effect: 'plain' };
+  if (kind === 'UPDATE_DAILY') return { type: 'primary', effect: 'plain' };
+  return { type: 'info', effect: 'plain' };
+}
+
+/** 规则 + 纪要 + 群聊进展按时间倒序穿插 */
+const timelineItems = computed<TimelineItem[]>(() => {
+  const items: TimelineItem[] = [];
+  for (const r of rules.value) {
+    const at = new Date(r.publishedAt || r.createdAt || 0).getTime() || 0;
+    items.push({
+      key: `rule-${r.id}`,
+      kind: 'RULE',
+      bucket: 'rule',
+      at,
+      label: '规则',
+      tagType: 'danger',
+      tagEffect: 'dark',
+      title: r.title,
+      timeText: fmt(r.publishedAt, 'YYYY-MM-DD HH:mm'),
+      byline: `${r.author?.name || '—'} 发布${r.updatedAt ? ` · 修订于 ${fmt(r.updatedAt, 'YYYY-MM-DD HH:mm')}` : ''}`,
+      raw: r,
+    });
+  }
+  for (const n of notesList.value) {
+    const kind = (NOTE_KINDS.some((x) => x.key === n.kind) ? n.kind : 'NOTE') as NoteKind;
+    const at = new Date(n.publishedAt || 0).getTime() || 0;
+    items.push({
+      key: `note-${n.id}`,
+      kind,
+      bucket: 'note',
+      at,
+      label: noteKindLabel(kind),
+      tagType: noteKindTag(kind),
+      tagEffect: 'dark',
+      title: n.title,
+      timeText: fmt(n.publishedAt, 'YYYY-MM-DD HH:mm'),
+      byline: `${n.author?.name || '—'} 发布${n.updatedAt ? ` · 修订于 ${fmt(n.updatedAt, 'YYYY-MM-DD HH:mm')}` : ''}`,
+      raw: n,
+    });
+  }
+  for (const u of (project.value?.updates ?? []) as any[]) {
+    const kind = updateKindOf(u);
+    const day = updateDay(u);
+    const at = day?.getTime() ?? (u.createdAt ? new Date(u.createdAt).getTime() : 0);
+    const tag = updateTagOf(kind);
+    items.push({
+      key: `upd-${u.id}`,
+      kind,
+      bucket: 'update',
+      at: at || 0,
+      label: updateLabelOf(kind),
+      tagType: tag.type,
+      tagEffect: tag.effect,
+      title: undefined,
+      timeText: updateDate(u),
+      byline: undefined,
+      raw: u,
+    });
+  }
+  items.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+  return items;
 });
 
-function toggleNote(id: string) {
-  noteExpanded[id] = !noteExpanded[id];
+const timelineTotal = computed(() => timelineItems.value.length);
+
+const tlCounts = computed(() => {
+  const c: Record<string, number> = {};
+  for (const f of TL_FILTERS) c[f.key] = 0;
+  for (const it of timelineItems.value) c[it.kind] = (c[it.kind] || 0) + 1;
+  return c;
+});
+
+const filteredTimeline = computed(() =>
+  tlFilter.value === 'ALL' ? timelineItems.value : timelineItems.value.filter((it) => it.kind === tlFilter.value),
+);
+const visibleTimeline = computed(() => filteredTimeline.value.slice(0, tlLimit.value));
+const hiddenTlCount = computed(() => Math.max(0, filteredTimeline.value.length - tlLimit.value));
+
+/** 距最近一条「手写项目纪要」（规则或笔记）的天数；从未写过=9999 */
+const noteStaleDays = computed(() => {
+  const hand = timelineItems.value.filter((it) => it.bucket === 'rule' || it.bucket === 'note');
+  const last = hand[0]?.at;
+  if (!last) return 9999;
+  return Math.floor((Date.now() - last) / 86400000);
+});
+
+function toggleTl(key: string) {
+  tlExpanded[key] = !tlExpanded[key];
 }
 
-/** 收起全部：所有已展开条目收起（重新展开任意一条即可） */
-function collapseAllNotes() {
-  for (const n of notesList.value) noteExpanded[n.id] = false;
+/** 默认展开当前可见条 + 未阅规则；筛选/加载更多时同步补开 */
+function expandDefaultTimeline() {
+  for (const it of filteredTimeline.value.slice(0, tlLimit.value)) {
+    tlExpanded[it.key] = true;
+  }
+  for (const it of timelineItems.value) {
+    if (it.kind === 'RULE' && !it.raw.ackedByMe) tlExpanded[it.key] = true;
+  }
 }
 
-/** 拉取纪要列表；默认展开最近 3 条，失败静默不阻断详情 */
+watch([timelineItems, tlFilter, tlLimit], () => expandDefaultTimeline(), { flush: 'post' });
+
+/** 顶栏 ＋：按类型打开对应发布弹窗 */
+function onPublishCommand(cmd: string) {
+  if (cmd === 'RULE') {
+    openRuleDialog(null);
+    return;
+  }
+  openNoteDialog(null, cmd as NoteKind);
+}
+
+/** 拉取纪要列表；失败静默不阻断详情 */
 async function loadNotes() {
   noteLoading.value = true;
   try {
     const r: any = await projectsApi.listNotes(String(route.params.id ?? ''));
     notesList.value = r?.notes ?? [];
-    noteCounts.value = r?.counts ?? {};
-    noteLimit.value = 3;
-    for (const n of notesList.value) noteExpanded[n.id] = false;
-    for (const n of notesList.value.slice(0, 3)) noteExpanded[n.id] = true;
+    tlLimit.value = 12;
   } catch {
     /* 静默：纪要加载失败不影响项目详情其余部分 */
   } finally {
@@ -1689,11 +1810,11 @@ async function loadNotes() {
 const noteDialogVisible = ref(false);
 const noteEditing = ref<any>(null);
 const noteSaving = ref(false);
-const noteForm = reactive<{ kind: NoteFilter; title: string; content: string }>({ kind: 'PROGRESS', title: '', content: '' });
+const noteForm = reactive<{ kind: NoteKind; title: string; content: string }>({ kind: 'PROGRESS', title: '', content: '' });
 
-function openNoteDialog(n: any) {
+function openNoteDialog(n: any, presetKind?: NoteKind) {
   noteEditing.value = n;
-  noteForm.kind = (n?.kind ?? 'PROGRESS') as NoteFilter;
+  noteForm.kind = (n?.kind ?? presetKind ?? 'PROGRESS') as NoteKind;
   noteForm.title = n?.title ?? '';
   noteForm.content = n?.content ?? '';
   noteDialogVisible.value = true;
@@ -1849,35 +1970,13 @@ async function submitWeeklyNow() {
   }
 }
 
-// ---- 进展列表分页（后端已返回全量进展，前端本地分页，默认每页 10 条） ----
-const UPDATE_PAGE_SIZE = 10;
-const updatePage = ref(1);
-const updatesCardRef = ref<HTMLElement | null>(null);
-
-/** 全量进展（按 periodEnd 倒序，最新在前） */
-const allUpdates = computed<any[]>(() => project.value?.updates ?? []);
-const updateTotal = computed(() => allUpdates.value.length);
-
-/** 当前页进展 */
-const pagedUpdates = computed(() => {
-  const start = (updatePage.value - 1) * UPDATE_PAGE_SIZE;
-  return allUpdates.value.slice(start, start + UPDATE_PAGE_SIZE);
-});
-
-/** 翻页：切换页码后把进展卡片滚回顶部，避免停留在页面底部看不到新一页开头 */
-function changeUpdatePage(page: number) {
-  updatePage.value = page;
-  nextTick(() => updatesCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-}
-
 // ---- 进展合并：同项目内把一条进展拖到另一条上即合并（桌面拖拽 / 移动端长按拖拽） ----
+const updatesCardRef = ref<HTMLElement | null>(null);
+const allUpdates = computed<any[]>(() => project.value?.updates ?? []);
 const merge = useUpdateMerge({
   getItem: (key) => allUpdates.value.find((u: any) => u.id === key) ?? null,
   onMerged: async () => {
     await load();
-    // 合并后总条数减少，当前页可能越界，回退到最后一页
-    const maxPage = Math.max(1, Math.ceil(allUpdates.value.length / UPDATE_PAGE_SIZE));
-    if (updatePage.value > maxPage) updatePage.value = maxPage;
   },
 });
 
@@ -2513,6 +2612,7 @@ async function refresh() {
     loadTasks();
     loadMeetings();
     loadWeekly();
+    loadNotes();
   }
   try {
     project.value = await projectsApi.get(String(route.params.id));
@@ -2679,7 +2779,7 @@ async function waitForUpdate() {
       const firstId = fresh.updates?.[0]?.id ?? '';
       if (count > baseCount || (count > 0 && firstId !== base)) {
         project.value = fresh;
-        updatePage.value = 1; // 新总结排在最前，回到第一页即可看到
+        tlLimit.value = Math.max(tlLimit.value, 12);
         ElMessage.success('进展总结已生成');
         return;
       }
@@ -2760,7 +2860,8 @@ watch(
   () => route.params.id,
   () => {
     stopPolling();
-    updatePage.value = 1; // 切换项目回到第一页
+    tlLimit.value = 12;
+    tlFilter.value = 'ALL';
     load();
   },
 );
@@ -2894,9 +2995,9 @@ const infoOpen = ref(false);
     grid-template-columns: 1fr;
   }
 }
-.detail-grid {
+.overview-meta {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
@@ -2917,12 +3018,8 @@ const infoOpen = ref(false);
     white-space: nowrap;
   }
 }
-.side {
-  display: grid;
-  gap: 14px;
-}
 @media (max-width: 900px) {
-  .detail-grid {
+  .overview-meta {
     grid-template-columns: 1fr;
   }
 }
@@ -3318,13 +3415,114 @@ const infoOpen = ref(false);
   font-size: 12px;
   line-height: 1.5;
 }
-/* 项目纪要卡（进度/汇报/备注）：类型 chips + 可收起条目列表 */
-/* 规则/纪要区块高亮：左侧强调边条 + 浅色底，与普通说明卡区分 */
-.rules-card,
-.notes-card {
+/* 最新进展时间轴：规则/纪要/群聊进展穿插 */
+.timeline-card {
   border-left: 3px solid var(--el-color-primary);
-  background: linear-gradient(180deg, var(--el-color-primary-light-9) 0%, transparent 72px);
+  background: linear-gradient(180deg, var(--el-color-primary-light-9) 0%, transparent 88px);
 }
+.tl {
+  position: relative;
+  margin-top: 4px;
+}
+.tl-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  padding: 0 0 14px;
+  position: relative;
+}
+.tl-item:last-child {
+  padding-bottom: 2px;
+}
+.tl-rail {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+.tl-rail::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: -14px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #e5e7eb;
+}
+.tl-item:last-child .tl-rail::before {
+  display: none;
+}
+.tl-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+  box-shadow: 0 0 0 3px #fff;
+  z-index: 1;
+}
+.tl-item.kind-rule .tl-dot { background: #ef4444; }
+.tl-item.kind-progress .tl-dot { background: #3b82f6; }
+.tl-item.kind-report .tl-dot { background: #22c55e; }
+.tl-item.kind-note .tl-dot { background: #f59e0b; }
+.tl-item.kind-update_ai .tl-dot { background: #64748b; }
+.tl-item.kind-update_manual .tl-dot { background: #d97706; }
+.tl-item.kind-update_daily .tl-dot { background: #6366f1; }
+.tl-item.unread {
+  background: #fff7ed;
+  border-radius: 10px;
+  margin: 0 -8px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.tl-main {
+  min-width: 0;
+  padding: 2px 0 4px;
+  border-bottom: 1px solid #f1f5f9;
+}
+.tl-item:last-child .tl-main {
+  border-bottom: none;
+}
+.tl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  cursor: pointer;
+}
+.tl-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1f2937;
+  flex: 1;
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tl-time {
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.tl-update-ops {
+  margin: 4px 0 2px;
+}
+.tl-item.fresh .tl-main {
+  background: linear-gradient(90deg, rgba(66, 139, 255, 0.06), transparent 60%);
+  border-radius: 8px;
+}
+.tl-item.drag-over .tl-main {
+  outline: 2px dashed var(--el-color-primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.note-chip.chip-rule.on { background: #ef4444; border-color: #ef4444; }
+.note-chip.chip-progress.on { background: #3b82f6; border-color: #3b82f6; }
+.note-chip.chip-report.on { background: #22c55e; border-color: #22c55e; }
+.note-chip.chip-note.on { background: #f59e0b; border-color: #f59e0b; }
+.note-chip.chip-update_ai.on { background: #64748b; border-color: #64748b; }
+.note-chip.chip-update_manual.on { background: #d97706; border-color: #d97706; }
+.note-chip.chip-update_daily.on { background: #6366f1; border-color: #6366f1; }
 /* 纪要督促条：常规浅蓝提示；≥7 天未更新转橙色警示 */
 .note-nudge {
   margin: 2px 0 10px;
@@ -3875,7 +4073,7 @@ const infoOpen = ref(false);
   align-items: center;
 }
 
-/* ---- 项目分析卡 ---- */
+/* ---- 项目分析卡（全宽置顶） ---- */
 .health-card .health-progress {
   display: flex;
   align-items: center;
@@ -3884,6 +4082,17 @@ const infoOpen = ref(false);
 }
 .health-card .health-progress .el-progress {
   flex: 1;
+}
+.health-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 24px;
+  margin-top: 4px;
+}
+@media (max-width: 700px) {
+  .health-cols {
+    grid-template-columns: 1fr;
+  }
 }
 .health-badge.health-green { background: #67c23a; color: #fff; }
 .health-badge.health-yellow { background: #e6a23c; color: #fff; }

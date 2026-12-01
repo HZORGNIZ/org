@@ -239,7 +239,7 @@ async function toNote(m: any) {
       title: String(m.content).slice(0, 20) || '群聊摘录',
       content: `> 来自项目群 · ${m.sender?.name || ''} · ${fmt(m.createdAt, 'YYYY-MM-DD HH:mm')}\n\n${m.content}`,
     });
-    ElMessage.success('已转为项目纪要（概览页「项目纪要」卡片可查看）');
+    ElMessage.success('已转为项目纪要（概览「最新进展」时间轴可查看）');
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '转纪要失败');
   }

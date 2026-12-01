@@ -4,6 +4,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { FilesModule } from '../files/files.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { AiMgmtModule } from '../ai-mgmt/ai-mgmt.module';
 import { MeetingController } from './meeting.controller';
 import { MeetingActivityService } from './meeting-activity.service';
 import { MeetingPublicController } from './meeting-public.controller';
@@ -21,7 +22,7 @@ import { MeetingService } from './meeting.service';
  * - MeetingReminderQueue/Worker：meeting-reminder 队列（tick 到点提醒、daily 周会待发布、send 业务动作异步通知）
  */
 @Module({
-  imports: [IntegrationsModule, NotificationsModule, FilesModule],
+  imports: [IntegrationsModule, NotificationsModule, FilesModule, AiMgmtModule],
   controllers: [MeetingController, MeetingPublicController, MeetingReminderController],
   providers: [
     MeetingService,

@@ -1618,9 +1618,10 @@ model Meeting {
   materialDeadline    DateTime? // 材料提交截止，默认 = startAt
   participantIds String[] @default([]) // 参会人 userId（含主持人）；仅用于算缺交名单，「我的会议」查询走 MeetingMaterial
   // ---- 钉钉通知 ----
-  notifyMode            String @default("BOTH") // BOTH 群发+私发 / GROUP 只群发 / DM 只私发（发起时可选，默认保持历史行为）
-  groupConversationId String? // 钉钉群 openConversationId（群发走 dws，同项目日报摘要）
+  notifyMode            String @default("BOTH") // BOTH 群发+私发 / GROUP 只群发 / DM 只私发 / NONE 不发消息通知
+  groupConversationId String? // 主通知群（兼容旧逻辑；多选时取第一项）
   groupName           String?
+  groupConversationIds String[] @default([]) // 通知钉钉群多选（来自 AI 提醒群；可发多个）
   extraProjectIds     String[] @default([]) // 其他关联项目（条目落地任务候选项目）
   remindEnabled           Boolean @default(true)
   remindBeforeMinutes     Int     @default(0) // 开始提醒提前量

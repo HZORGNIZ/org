@@ -6,15 +6,18 @@ import { isoWeekOf, beijingMondayOf, fmtBeijing, CN_OFFSET_MS } from '../../comm
 import { hasAtLeast } from '../../common/permissions';
 import { isDeptAuthority, ledDeptWhere } from '../../common/dept-authority';
 import { FilesService } from '../files/files.service';
+import { AiMgmtService } from '../ai-mgmt/ai-mgmt.service';
 import { MeetingNotifyKind } from './meeting-notify.service';
 import { MeetingReminderQueue } from './meeting-reminder.queue';
 import { MeetingReminderService } from './meeting-reminder.service';
 
 /** 会议状态机：草稿 → 已安排 →（进行中 → 纪要整理中 →）已完成 / 已取消 */
 export const MEETING_STATUS = ['DRAFT', 'SCHEDULED', 'IN_PROGRESS', 'MINUTING', 'DONE', 'CANCELLED'];
-/** 会议层级：部门周会 / 公司 leader 周会 / 项目会议 / 临时-小组会议 / 活动（活动不单列一类，是层级之一） */
+/** 会议层级：部门周会 / 公司会议 / 项目会议 / 其他 / 活动 */
 export const MEETING_SCOPES = ['DEPT', 'COMPANY', 'PROJECT', 'PERSONAL', 'ACTIVITY'];
+/** 内置会议类型（自定义类型存 Setting meeting.customTypes） */
 export const MEETING_TYPES = ['WEEKLY', 'DAILY', 'PROJECT', 'REVIEW', 'ACTIVITY', 'OTHER'];
+const CUSTOM_TYPES_KEY = 'meeting.customTypes';
 /** 重要性档位：高 / 中（默认）/ 低 */
 export const MEETING_IMPORTANCE = ['HIGH', 'MEDIUM', 'LOW'];
 /** 活跃度权重：参加一次高 / 中 / 低重要性的会议活动分别累加 3 / 2 / 1 分 */
@@ -78,10 +81,13 @@ export interface MeetingInput {
   participantIds?: string[];
   groupConversationId?: string | null;
   groupName?: string | null;
+  /** 通知钉钉群多选（优先于单字段；来自 AI 提醒群实时列表） */
+  groupConversationIds?: string[] | null;
+  groupNames?: string[] | null;
   remindEnabled?: boolean;
   remindBeforeMinutes?: number;
   publish?: boolean; // 创建即发布（发群 + 邀请），对应「保存并发布」
-  notifyMode?: string; // 通知方式：BOTH 群发+私发 / GROUP 只群发 / DM 只私发
+  notifyMode?: string; // BOTH 群发+私发 / GROUP 只群发 / DM 只私发 / NONE 不发消息通知
   minutesWriterId?: string | null; // 纪要撰写人（不传则默认主持人）
   docText?: string; // 会议/活动文档的在线文字记录
 }
@@ -99,6 +105,7 @@ export class MeetingService {
     private queue: MeetingReminderQueue,
     private reminder: MeetingReminderService,
     private files: FilesService,
+    private aiMgmt: AiMgmtService,
   ) {}
 
   /** 会议列表：view=mine 我参加的 / owned 我发起的 / all 全部（仅部门负责人及以上）；kind=ACTIVITY 只看活动 */
@@ -436,6 +443,8 @@ export class MeetingService {
       participantIds: m.participantIds,
       groupConversationId: m.groupConversationId,
       groupName: m.groupName,
+      groupConversationIds: this.groupIdsOf(m),
+      groupNames: this.groupNamesOf(m),
       extraProjectIds: m.extraProjectIds,
       remindEnabled: m.remindEnabled,
       remindBeforeMinutes: m.remindBeforeMinutes,
@@ -565,6 +574,8 @@ export class MeetingService {
       participantCount: m.participantIds.length,
       groupConversationId: null,
       groupName: null,
+      groupConversationIds: [] as string[],
+      groupNames: [] as string[],
       extraProjectIds: [],
       remindEnabled: false,
       remindBeforeMinutes: 0,
@@ -621,11 +632,7 @@ export class MeetingService {
     const agenda = (input.agenda ?? '').trim();
     if (!agenda) throw new BadRequestException(isActivity ? '请填写活动说明' : '请填写会议内容/议题');
 
-    const type = isActivity
-      ? 'ACTIVITY'
-      : MEETING_TYPES.includes((input.type ?? '').toUpperCase())
-        ? (input.type as string).toUpperCase()
-        : 'WEEKLY';
+    const type = isActivity ? 'ACTIVITY' : await this.normMeetingType(input.type, 'WEEKLY');
     // 重要性：高/中/低，不传默认中（所有会议与活动都必须有档位）
     const importance = MEETING_IMPORTANCE.includes((input.importance ?? '').toUpperCase()) ? (input.importance as string).toUpperCase() : 'MEDIUM';
     const materialType = MEETING_MATERIAL_TYPES.includes((input.materialType ?? '').toUpperCase())
@@ -643,6 +650,7 @@ export class MeetingService {
     if (!participants.length) throw new BadRequestException('请选择参会人员');
     if (!participants.includes(me.id)) participants.push(me.id);
     const minutesWriterId = await this.normWriter(input.minutesWriterId);
+    const groups = this.normGroupTargets(input);
 
     const startNotifiedGuard = startAt.getTime() < Date.now() - 60_000;
     const remindEnabled = input.remindEnabled !== false && !startNotifiedGuard;
@@ -668,8 +676,9 @@ export class MeetingService {
         reportPeriodStart: materialType.startsWith('REPORT_') ? beijingMondayOf(startAt) : null,
         materialDeadline: materialType === 'NONE' ? null : startAt,
         participantIds: participants,
-        groupConversationId: (input.groupConversationId ?? '').trim() || null,
-        groupName: (input.groupName ?? '').trim() || null,
+        groupConversationId: groups.primaryId,
+        groupName: groups.primaryName,
+        groupConversationIds: groups.ids,
         remindEnabled,
         remindBeforeMinutes: before,
         notifyMode: this.normNotifyMode(input.notifyMode),
@@ -705,8 +714,7 @@ export class MeetingService {
       data.scope = input.scope.toUpperCase();
     }
     if (input.type) {
-      if (!MEETING_TYPES.includes(input.type.toUpperCase())) throw new BadRequestException('会议类型非法');
-      data.type = input.type.toUpperCase();
+      data.type = await this.normMeetingType(input.type);
     }
     // 层级改成活动即按活动处理（类型固定，不接受其它会议类型）
     if (data.scope === 'ACTIVITY') data.type = 'ACTIVITY';
@@ -717,8 +725,17 @@ export class MeetingService {
     }
     if (input.deptId !== undefined) data.deptId = input.deptId || null;
     if (input.projectId !== undefined) data.projectId = input.projectId || null;
-    if (input.groupConversationId !== undefined) data.groupConversationId = (input.groupConversationId ?? '').trim() || null;
-    if (input.groupName !== undefined) data.groupName = (input.groupName ?? '').trim() || null;
+    if (
+      input.groupConversationIds !== undefined ||
+      input.groupConversationId !== undefined ||
+      input.groupName !== undefined ||
+      input.groupNames !== undefined
+    ) {
+      const groups = this.normGroupTargets(input);
+      data.groupConversationId = groups.primaryId;
+      data.groupName = groups.primaryName;
+      data.groupConversationIds = groups.ids;
+    }
     if (input.notifyMode !== undefined) data.notifyMode = this.normNotifyMode(input.notifyMode);
     if (input.minutesWriterId !== undefined) data.minutesWriterId = (await this.normWriter(input.minutesWriterId)) ?? m.ownerId;
     if (input.materialType !== undefined) {
@@ -1553,6 +1570,7 @@ export class MeetingService {
         materialRequirement: '',
         groupConversationId: slotGroup ?? def?.conversationId ?? null,
         groupName: slotGroup ? (active?.groupName ?? null) : (def?.name ?? null),
+        groupConversationIds: (slotGroup ?? def?.conversationId) ? [slotGroup ?? def!.conversationId] : [],
         slotId: active?.id ?? null,
         deptId: active?.departmentId ?? null,
         weekday: active?.weekday ?? null,
@@ -1575,6 +1593,7 @@ export class MeetingService {
         materialRequirement: '',
         groupConversationId: null,
         groupName: null,
+        groupConversationIds: [],
         deptId,
         durationMinutes: 120,
         remindBeforeMinutes: 0,
@@ -1591,6 +1610,7 @@ export class MeetingService {
         materialRequirement: '',
         groupConversationId: p?.dingtalkConversationId ?? null,
         groupName: p?.dingtalkGroupName ?? null,
+        groupConversationIds: p?.dingtalkConversationId ? [p.dingtalkConversationId] : [],
         projectId: p?.id ?? opts.projectId ?? null,
         durationMinutes: 60,
         remindBeforeMinutes: 0,
@@ -1605,6 +1625,7 @@ export class MeetingService {
       materialRequirement: '',
       groupConversationId: null,
       groupName: null,
+      groupConversationIds: [],
       durationMinutes: 60,
       remindBeforeMinutes: 0,
       participantIds: [me.id],
@@ -1612,49 +1633,67 @@ export class MeetingService {
     };
   }
 
-  /** 可选钉钉群：各项目关联的群（去重），供发起表单下拉 */
-  async groupOptions(me: MeetingActor) {
-    const projects = await this.prisma.project.findMany({
-      where: {
-        deletedAt: null,
-        dingtalkConversationId: { not: null },
-        ...(hasAtLeast(me.role, Role.ADMIN) ? {} : { OR: [{ ownerId: me.id }, { members: { some: { userId: me.id } } }] }),
-      },
-      select: { id: true, name: true, dingtalkConversationId: true, dingtalkGroupName: true },
-      orderBy: { updatedAt: 'desc' },
-      take: 100,
+  /**
+   * 可选钉钉群：统一走 AI 管理「AI 提醒群」聚合列表（实时），全员发起表单/周报发群等共用。
+   * 返回形状兼容旧前端：conversationId / groupName / projectNames / alias
+   */
+  async groupOptions(_me: MeetingActor) {
+    const { groups } = await this.aiMgmt.listGroups();
+    return groups.map((g) => ({
+      conversationId: g.conversationId,
+      groupName: g.alias ? `${g.alias}（${g.displayName}）` : g.displayName,
+      alias: g.alias,
+      displayName: g.displayName,
+      projectNames: g.projectNames || [],
+      departmentNames: g.departmentNames || [],
+      source: g.source,
+    }));
+  }
+
+  /** 会议类型清单：内置 + 用户自定义（Setting） */
+  async listMeetingTypes() {
+    const custom = await this.loadCustomTypes();
+    const builtin = [
+      { code: 'WEEKLY', label: '周会', builtin: true },
+      { code: 'DAILY', label: '日会/站会', builtin: true },
+      { code: 'PROJECT', label: '项目会', builtin: true },
+      { code: 'REVIEW', label: '评审会', builtin: true },
+      { code: 'OTHER', label: '其他', builtin: true },
+    ];
+    return { types: [...builtin, ...custom.map((c) => ({ ...c, builtin: false }))] };
+  }
+
+  /** 新增自定义会议类型（全员可加；添加后列表出现对应 Tab） */
+  async addMeetingType(labelRaw: string) {
+    const label = String(labelRaw || '').trim();
+    if (label.length < 1 || label.length > 20) throw new BadRequestException('类型名称 1–20 字');
+    const builtinLabels = ['周会', '日会/站会', '日会', '站会', '项目会', '评审会', '其他', '活动'];
+    if (builtinLabels.includes(label)) throw new BadRequestException('与内置类型重名');
+    const custom = await this.loadCustomTypes();
+    if (custom.some((c) => c.label === label)) throw new BadRequestException('类型已存在');
+    const code = `CUST_${Date.now().toString(36).toUpperCase()}`;
+    const next = [...custom, { code, label }];
+    await this.prisma.setting.upsert({
+      where: { key: CUSTOM_TYPES_KEY },
+      create: { key: CUSTOM_TYPES_KEY, value: next as any },
+      update: { value: next as any },
     });
-    const map = new Map<string, { conversationId: string; groupName: string; projectNames: string[] }>();
-    for (const p of projects) {
-      const cid = p.dingtalkConversationId!;
-      const cur = map.get(cid) ?? { conversationId: cid, groupName: p.dingtalkGroupName || cid, projectNames: [] };
-      cur.projectNames.push(p.name);
-      map.set(cid, cur);
-    }
-    // 部门周期位上的群也纳入候选
-    const slots = await this.prisma.departmentMeetingSlot.findMany({
-      where: { deletedAt: null, groupConversationId: { not: null } },
-      select: { groupConversationId: true, groupName: true, department: { select: { name: true } } },
-      take: 100,
+    return { ok: true, type: { code, label, builtin: false } };
+  }
+
+  /** 删除自定义会议类型（不影响已有会议记录） */
+  async removeMeetingType(codeRaw: string) {
+    const code = String(codeRaw || '').trim().toUpperCase();
+    if (!code.startsWith('CUST_')) throw new BadRequestException('只能删除自定义类型');
+    const custom = await this.loadCustomTypes();
+    const next = custom.filter((c) => c.code !== code);
+    if (next.length === custom.length) throw new NotFoundException('类型不存在');
+    await this.prisma.setting.upsert({
+      where: { key: CUSTOM_TYPES_KEY },
+      create: { key: CUSTOM_TYPES_KEY, value: next as any },
+      update: { value: next as any },
     });
-    for (const s of slots) {
-      const cid = s.groupConversationId!;
-      if (!map.has(cid)) map.set(cid, { conversationId: cid, groupName: s.groupName || cid, projectNames: [] });
-    }
-    // 部门「关联群配置」的默认群也纳入候选，保证发起表单下拉能显示预填群名
-    const depts = await this.prisma.department.findMany({
-      where: { meetingGroupConversationId: { not: null } },
-      select: { meetingGroupConversationId: true, meetingGroupName: true, name: true },
-      take: 200,
-    });
-    for (const d of depts) {
-      const cid = d.meetingGroupConversationId!;
-      if (!map.has(cid)) map.set(cid, { conversationId: cid, groupName: d.meetingGroupName || cid, projectNames: [] });
-    }
-    // 公司默认群
-    const comp = await this.defaultGroupFor('COMPANY', null);
-    if (comp && !map.has(comp.conversationId)) map.set(comp.conversationId, { conversationId: comp.conversationId, groupName: comp.name || comp.conversationId, projectNames: [] });
-    return Array.from(map.values());
+    return { ok: true };
   }
 
   /** 读「关联群配置」默认群：COMPANY=Setting('meeting.group.company')；DEPT=Department 独立列 */
@@ -1781,8 +1820,8 @@ export class MeetingService {
     if (scope === 'PROJECT') {
       return names.projectName ? `项目会议 · 仅「${names.projectName}」项目组成员可查看完整内容` : '项目会议 · 仅该项目组人员可查看完整内容';
     }
-    if (scope === 'COMPANY') return '公司负责人会议 · 仅部门负责人 / 部门副负责人可查看完整内容';
-    return '临时会议 · 仅发起人与参会人可查看完整内容';
+    if (scope === 'COMPANY') return '公司会议 · 仅部门负责人 / 部门副负责人可查看完整内容';
+    return '其他会议 · 仅发起人与参会人可查看完整内容';
   }
 
   /** 层级规则之外再认一道「我有材料行 = 我本来就是应到的人」；详情单条走这里 */
@@ -1952,8 +1991,8 @@ export class MeetingService {
   private defaultTitle(scope: string, slotName: string | null | undefined, now: Date): string {
     const label = isoWeekOf(now).replace('-W', ' 年第 ') + ' 周';
     if (scope === 'DEPT') return `${slotName ? slotName : '部门'}会议（${label}）`;
-    if (scope === 'COMPANY') return `公司负责人周会（${label}）`;
-    return '临时会议';
+    if (scope === 'COMPANY') return `公司会议（${label}）`;
+    return '其他会议';
   }
 
   /** multer/busboy 以 latin1 解出的中文文件名还原为 UTF-8（与文档空间同一口径） */
@@ -1973,11 +2012,78 @@ export class MeetingService {
     return d;
   }
 
-  /** 通知方式归一：BOTH 群发+私发（默认，与历史行为一致）/ GROUP 只群发 / DM 只私发 */
+  /** 通知方式：BOTH 群发+私发 / GROUP 只群发 / DM 只私发 / NONE 不发消息通知 */
   private normNotifyMode(v?: string): string {
     const s = (v ?? 'BOTH').toString().toUpperCase();
-    if (!['BOTH', 'GROUP', 'DM'].includes(s)) throw new BadRequestException('通知方式非法（只支持 BOTH/GROUP/DM）');
+    if (!['BOTH', 'GROUP', 'DM', 'NONE'].includes(s)) throw new BadRequestException('通知方式非法（只支持 BOTH/GROUP/DM/NONE）');
     return s;
+  }
+
+  /** 会议类型：内置或自定义；非法时用 fallback 或抛错 */
+  private async normMeetingType(v?: string | null, fallback?: string): Promise<string> {
+    const raw = (v ?? '').toString().trim().toUpperCase();
+    if (!raw) {
+      if (fallback) return fallback;
+      throw new BadRequestException('请选择会议类型');
+    }
+    if (MEETING_TYPES.includes(raw)) return raw;
+    const custom = await this.loadCustomTypes();
+    if (custom.some((c) => c.code === raw)) return raw;
+    if (fallback) return fallback;
+    throw new BadRequestException('会议类型非法');
+  }
+
+  private async loadCustomTypes(): Promise<{ code: string; label: string }[]> {
+    const s = await this.prisma.setting.findUnique({ where: { key: CUSTOM_TYPES_KEY } });
+    const arr = Array.isArray(s?.value) ? (s!.value as any[]) : [];
+    return arr
+      .map((x) => ({ code: String(x?.code || '').toUpperCase(), label: String(x?.label || '').trim() }))
+      .filter((x) => x.code.startsWith('CUST_') && x.label);
+  }
+
+  /** 归一多选群：优先 groupConversationIds；兼容旧单字段 */
+  private normGroupTargets(input: MeetingInput): { ids: string[]; primaryId: string | null; primaryName: string | null } {
+    const ids: string[] = [];
+    const nameById = new Map<string, string>();
+    const push = (cid?: string | null, name?: string | null) => {
+      const id = (cid ?? '').trim();
+      if (!id || ids.includes(id)) return;
+      ids.push(id);
+      const n = (name ?? '').trim();
+      if (n) nameById.set(id, n);
+    };
+    const multi = Array.isArray(input.groupConversationIds) ? input.groupConversationIds : null;
+    const names = Array.isArray(input.groupNames) ? input.groupNames : [];
+    if (multi) {
+      multi.forEach((cid, i) => push(cid, names[i] ?? null));
+    } else {
+      push(input.groupConversationId, input.groupName);
+    }
+    // 若只传了 ids 没传 names，仍可落库；展示名用 id 兜底
+    const primaryId = ids[0] ?? null;
+    const primaryName = primaryId ? nameById.get(primaryId) || (input.groupName ?? '').trim() || null : null;
+    // 多群时 groupName 存「名1、名2」便于详情一眼看全
+    const joined =
+      ids.length > 1
+        ? ids.map((id) => nameById.get(id) || id).join('、')
+        : primaryName;
+    return { ids, primaryId, primaryName: joined };
+  }
+
+  private groupIdsOf(m: { groupConversationId?: string | null; groupConversationIds?: string[] | null }): string[] {
+    const ids = Array.isArray(m.groupConversationIds) ? m.groupConversationIds.filter(Boolean) : [];
+    if (m.groupConversationId && !ids.includes(m.groupConversationId)) ids.unshift(m.groupConversationId);
+    return [...new Set(ids)];
+  }
+
+  private groupNamesOf(m: { groupName?: string | null; groupConversationId?: string | null; groupConversationIds?: string[] | null }): string[] {
+    const ids = this.groupIdsOf(m);
+    if (!ids.length) return [];
+    const raw = (m.groupName || '').trim();
+    if (!raw) return ids.map(() => '');
+    const parts = raw.split('、').map((s) => s.trim());
+    if (parts.length === ids.length) return parts;
+    return ids.map((_, i) => parts[i] || (i === 0 ? raw : ''));
   }
 
   /** 纪要撰写人：必须是在职账号；为空表示用默认（主持人本人） */
