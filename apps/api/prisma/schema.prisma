@@ -1619,6 +1619,8 @@ model Meeting {
   participantIds String[] @default([]) // 参会人 userId（含主持人）；仅用于算缺交名单，「我的会议」查询走 MeetingMaterial
   // ---- 钉钉通知 ----
   notifyMode            String @default("BOTH") // BOTH 群发+私发 / GROUP 只群发 / DM 只私发 / NONE 不发消息通知
+  /** 发群通知正文（发起人可改；空则用系统默认模板；支持 {{link}} 等占位符） */
+  notifyGroupText       String?
   groupConversationId String? // 主通知群（兼容旧逻辑；多选时取第一项）
   groupName           String?
   groupConversationIds String[] @default([]) // 通知钉钉群多选（来自 AI 提醒群；可发多个）

@@ -89,6 +89,8 @@ export interface MeetingInput {
   remindBeforeMinutes?: number;
   publish?: boolean; // 创建即发布（发群 + 邀请），对应「保存并发布」
   notifyMode?: string; // BOTH 群发+私发 / GROUP 只群发 / DM 只私发 / NONE 不发消息通知
+  /** 发群通知正文（可手改；空则系统默认模板） */
+  notifyGroupText?: string | null;
   minutesWriterId?: string | null; // 纪要撰写人（不传则默认主持人）
   docText?: string; // 会议/活动文档的在线文字记录
 }
@@ -441,6 +443,7 @@ export class MeetingService {
       reportPeriodStart: m.reportPeriodStart,
       materialDeadline: m.materialDeadline,
       notifyMode: m.notifyMode,
+      notifyGroupText: m.notifyGroupText ?? null,
       minutesWriterId: m.minutesWriterId ?? m.ownerId,
       participantIds: m.participantIds,
       groupConversationId: m.groupConversationId,
@@ -684,6 +687,7 @@ export class MeetingService {
         remindEnabled,
         remindBeforeMinutes: before,
         notifyMode: this.normNotifyMode(input.notifyMode),
+        notifyGroupText: (input.notifyGroupText ?? '').trim() || null,
         minutesWriterId: minutesWriterId ?? me.id,
         remindAt: remindEnabled ? new Date(startAt.getTime() - before * 60_000) : null,
         // 活动天然带一条对外开放链接：陌生人可看活动/签到/答题加分
@@ -739,6 +743,7 @@ export class MeetingService {
       data.groupConversationIds = groups.ids;
     }
     if (input.notifyMode !== undefined) data.notifyMode = this.normNotifyMode(input.notifyMode);
+    if (input.notifyGroupText !== undefined) data.notifyGroupText = (input.notifyGroupText ?? '').trim() || null;
     if (input.minutesWriterId !== undefined) data.minutesWriterId = (await this.normWriter(input.minutesWriterId)) ?? m.ownerId;
     if (input.materialType !== undefined) {
       const mt = (input.materialType ?? 'NONE').toUpperCase();

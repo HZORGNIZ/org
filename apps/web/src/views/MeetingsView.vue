@@ -693,6 +693,32 @@
           </el-radio-group>
           <div class="muted tip">「不发消息通知」：不发钉钉群/私聊/站内信。只发群不会逐人私聊；只私发不动任何群。</div>
         </el-form-item>
+        <el-form-item v-if="form.notifyMode !== 'NONE' && form.notifyMode !== 'DM'" label="发群文案">
+          <div class="notify-tpl">
+            <div class="notify-tpl-bar">
+              <span class="muted tip" style="margin:0">选模板后可改字；改过之后不会被表单字段自动覆盖</span>
+              <div class="notify-tpl-btns">
+                <el-button
+                  v-for="t in NOTIFY_TEMPLATES"
+                  :key="t.id"
+                  size="small"
+                  :type="notifyTplId === t.id ? 'primary' : 'default'"
+                  plain
+                  @click="applyNotifyTemplate(t.id)"
+                >{{ t.label }}</el-button>
+                <el-button size="small" text type="primary" @click="applyNotifyTemplate(notifyTplId || 'standard')">按当前信息重填</el-button>
+              </div>
+            </div>
+            <el-input
+              v-model="form.notifyGroupText"
+              type="textarea"
+              :rows="12"
+              placeholder="发到钉钉群的正文；可手改"
+              @input="notifyTextDirty = true"
+            />
+            <div class="muted tip" v-pre>占位符：{{title}} {{time}} {{location}} {{host}} {{agenda}} {{participants}} {{count}} {{material}} {{link}} —— 发送时自动替换；也可直接写成最终正文。</div>
+          </div>
+        </el-form-item>
         <el-form-item v-if="!isActivity" label="会议纪要撰写人">
           <el-select v-model="form.minutesWriterId" filterable clearable placeholder="默认由发起人自己写" class="full">
             <el-option v-for="u in users" :key="u.id" :label="`${u.name}${u.department?.name ? ' · ' + u.department.name : ''}`" :value="u.id" />
@@ -1499,8 +1525,139 @@ const form = ref<any>({
   groupName: '',
   remindBeforeMinutes: 0,
   notifyMode: 'BOTH',
+  notifyGroupText: '',
   minutesWriterId: null as string | null,
 });
+
+/** 发群文案模板（写入表单时可手改；发送时后端再展开占位符） */
+const NOTIFY_TEMPLATES = [
+  { id: 'standard', label: '标准分段' },
+  { id: 'brief', label: '简洁一行块' },
+  { id: 'formal', label: '正式清单' },
+  { id: 'attend', label: '强调参会' },
+] as const;
+const notifyTplId = ref<string>('standard');
+const notifyTextDirty = ref(false);
+
+function fmtNotifyTime(startAt: string, endAt: string): string {
+  if (!startAt) return '待定';
+  const s = new Date(startAt);
+  const e = endAt ? new Date(endAt) : null;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const left = `${pad(s.getMonth() + 1)}-${pad(s.getDate())} ${pad(s.getHours())}:${pad(s.getMinutes())}`;
+  const right = e ? `${pad(e.getHours())}:${pad(e.getMinutes())}` : '';
+  return right ? `${left} - ${right}` : left;
+}
+
+function notifyMaterialLabel(): string {
+  const mt = (form.value.materialType || 'NONE').toUpperCase();
+  if (!mt || mt === 'NONE') return '无';
+  const req = (form.value.materialRequirement || '').trim();
+  if (req) return req;
+  if (mt === 'REPORT_WEEKLY') return '本周周报';
+  if (mt === 'REPORT_DAILY') return '最近日报';
+  return '会议文字材料';
+}
+
+function notifyParticipantNames(): string[] {
+  const ids: string[] = form.value.participantIds || [];
+  return ids
+    .map((id) => activeUsers.value.find((u: any) => u.id === id)?.name || users.value.find((u: any) => u.id === id)?.name || '')
+    .filter(Boolean);
+}
+
+function buildNotifyTemplate(id: string): string {
+  const title = (form.value.title || '').trim() || '（会议主题）';
+  const time = `${fmtNotifyTime(form.value.startAt, form.value.endAt)}（北京时间）`;
+  const location = (form.value.location || '').trim() || '待定';
+  const host = auth.user?.name || '主持人';
+  const agenda = (form.value.agenda || '').trim() || '-';
+  const names = notifyParticipantNames();
+  const shown = names.slice(0, 12).join('、');
+  const participants = names.length ? (names.length > 12 ? `${shown}…` : shown) : '（发布时按参会名单填充）';
+  const count = String(names.length || form.value.participantIds?.length || 0);
+  const material = notifyMaterialLabel();
+  const link = form.value.id ? `https://hzai.work/meetings/${form.value.id}` : '{{link}}';
+
+  if (id === 'brief') {
+    return [
+      `📣 《${title}》`,
+      `${time}${location !== '待定' ? `｜${location}` : ''}`,
+      `主持人 ${host}｜议题 ${agenda}`,
+      `参会 ${count} 人：${participants}`,
+      `会前材料：${material}`,
+      '',
+      `进入系统查看会议详情 → ${link}`,
+      '—— 来自 MyOrgniz 团队协作系统',
+    ].join('\n');
+  }
+  if (id === 'formal') {
+    return [
+      '【会议通知】',
+      '',
+      `会议名称：${title}`,
+      `会议时间：${time}`,
+      `会议地点：${location}`,
+      `主 持 人：${host}`,
+      `会议议题：${agenda}`,
+      `参会人员：共 ${count} 人`,
+      participants,
+      `材料要求：${material}`,
+      '',
+      `详情链接：${link}`,
+      '—— 来自 MyOrgniz 团队协作系统',
+    ].join('\n');
+  }
+  if (id === 'attend') {
+    return [
+      '📣 请准时参会',
+      '',
+      `《${title}》`,
+      `时间：${time}`,
+      `地点：${location}`,
+      '',
+      '请以下同事准时参加：',
+      participants,
+      '',
+      `议题：${agenda}`,
+      `会前材料：${material}`,
+      '',
+      `进入系统查看会议详情 → ${link}`,
+      '—— 来自 MyOrgniz 团队协作系统',
+    ].join('\n');
+  }
+  // standard
+  return [
+    '📣 会议通知',
+    '',
+    `《${title}》`,
+    '',
+    `时间：${time}`,
+    `地点：${location}`,
+    `主持人：${host}`,
+    `议题：${agenda}`,
+    '',
+    `参会 ${count} 人：`,
+    participants,
+    '',
+    `会前材料：${material}`,
+    '',
+    `进入系统查看会议详情 → ${link}`,
+    '—— 来自 MyOrgniz 团队协作系统',
+  ].join('\n');
+}
+
+function applyNotifyTemplate(id: string) {
+  notifyTplId.value = id;
+  form.value.notifyGroupText = buildNotifyTemplate(id);
+  notifyTextDirty.value = false;
+}
+
+function refreshNotifyTextIfClean() {
+  if (notifyTextDirty.value) return;
+  if (form.value.notifyMode === 'NONE' || form.value.notifyMode === 'DM') return;
+  form.value.notifyGroupText = buildNotifyTemplate(notifyTplId.value || 'standard');
+}
 
 /** 当前是不是发起活动：活动用活动名称 + 活动说明，不需要会前材料与纪要 */
 const isActivity = computed(() => form.value.scope === 'ACTIVITY');
@@ -1566,8 +1723,12 @@ async function openCreate(row?: any) {
       groupName: d.groupName || '',
       remindBeforeMinutes: d.remindBeforeMinutes ?? 0,
       notifyMode: d.notifyMode || 'BOTH',
+      notifyGroupText: d.notifyGroupText || '',
       minutesWriterId: d.minutesWriterId ?? null,
     };
+    notifyTplId.value = 'standard';
+    notifyTextDirty.value = !!d.notifyGroupText;
+    if (!form.value.notifyGroupText) applyNotifyTemplate('standard');
   } else {
     form.value = {
       ...form.value,
@@ -1588,10 +1749,14 @@ async function openCreate(row?: any) {
       groupName: '',
       participantIds: [],
       notifyMode: 'BOTH',
+      notifyGroupText: '',
       minutesWriterId: null,
     };
+    notifyTextDirty.value = false;
+    notifyTplId.value = 'standard';
     defaultRange();
     await onScopeChange();
+    applyNotifyTemplate('standard');
   }
   pull.value = { deptIds: [], projectIds: [], groupIds: [], userIds: [] };
   await refreshGroups();
@@ -1624,6 +1789,7 @@ async function onScopeChange() {
   if ((form.value.scope === 'DEPT' || form.value.scope === 'COMPANY') && t.weekday && form.value.startAt) {
     applyWeekday(t.weekday, t.time, t.durationMinutes ?? 60);
   }
+  refreshNotifyTextIfClean();
 }
 
 /** 按周期位把已选日期调整到「本周该星期」并套用时间点 */
@@ -1688,6 +1854,7 @@ async function submit(publish: boolean) {
     remindEnabled: f.notifyMode !== 'NONE',
     remindBeforeMinutes: Number(f.remindBeforeMinutes) || 0,
     notifyMode: f.notifyMode || 'BOTH',
+    notifyGroupText: f.notifyMode === 'NONE' || f.notifyMode === 'DM' ? null : (f.notifyGroupText || '').trim() || null,
     minutesWriterId: f.minutesWriterId || null,
     startAt: new Date(f.startAt).toISOString(),
     endAt: new Date(f.endAt).toISOString(),
@@ -1776,6 +1943,25 @@ async function openCreateFrom(sc: string, projectId: string, deptId: string) {
   if (deptId) form.value.deptId = deptId;
   await onScopeChange();
 }
+
+// 表单关键字段变化时，若用户未手改发群文案，则按当前模板重填
+watch(
+  () => [
+    form.value.title,
+    form.value.startAt,
+    form.value.endAt,
+    form.value.location,
+    form.value.agenda,
+    form.value.materialType,
+    form.value.materialRequirement,
+    form.value.participantIds?.join(','),
+    form.value.notifyMode,
+  ],
+  () => {
+    if (!formVisible.value) return;
+    refreshNotifyTextIfClean();
+  },
+);
 
 // 同一页面复用时（/meetings/:id 之间跳转）靠 watch 重开抽屉
 watch(
@@ -1867,6 +2053,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscFocus));
   justify-content: space-between;
   margin-bottom: 4px;
   font-size: 13px;
+}
+.notify-tpl {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.notify-tpl-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.notify-tpl-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 .kw {
   max-width: 320px;

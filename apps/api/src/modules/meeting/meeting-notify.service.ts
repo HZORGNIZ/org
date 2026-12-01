@@ -68,6 +68,7 @@ interface NotifyMeeting {
   groupName: string | null;
   groupConversationIds?: string[] | null;
   notifyMode: string; // BOTH / GROUP / DM / NONE
+  notifyGroupText?: string | null; // 发起人手改的发群正文；空则用默认模板
   minutesWriterId: string | null;
   autoCreated: boolean;
   draftNudgeSentAt: Date | null;
@@ -156,14 +157,22 @@ export class MeetingNotifyService {
     return m.materialDeadline ? `${base}（截止 ${fmtBeijing(m.materialDeadline).slice(5, 16)}）` : base;
   }
 
-  /** 尾部：来源署名 */
+  /** 尾部：来源署名（空行分隔，钉钉群聊对单换行常折叠） */
   private tail(id: string): string[] {
     return ['', `进入系统查看会议详情 → ${this.siteLink(id)}`, '—— 来自 MyOrgniz 团队协作系统'];
   }
 
+  /** 用空行拼多段，避免钉钉把单换行收成一行 */
+  private joinBlocks(parts: Array<string | null | undefined>): string {
+    return parts
+      .map((p) => (p == null ? '' : String(p).trimEnd()))
+      .filter((p) => p !== '')
+      .join('\n\n');
+  }
+
   /** 组装邀请正文（私聊） */
   private textInvite(m: NotifyMeeting): string {
-    return [
+    const body = this.joinBlocks([
       '📅 会议邀请',
       `《${m.title}》`,
       `时间：${this.timeLabel(m)}（北京时间）`,
@@ -171,23 +180,64 @@ export class MeetingNotifyService {
       `主持人：${m.owner?.name ?? '-'}`,
       `议题：${(m.agenda ?? '').trim() || '-'}`,
       `会前材料：${this.materialLabel(m)}`,
-      ...this.tail(m.id),
-    ].filter(Boolean).join('\n');
+    ]);
+    return `${body}\n\n${this.tail(m.id).filter(Boolean).join('\n')}`;
   }
 
-  /** 组装发布群通知（群） */
-  private textGroup(m: NotifyMeeting, names: string[]): string {
+  /** 默认发群正文（多段空行，钉钉里更易读） */
+  private textGroupDefault(m: NotifyMeeting, names: string[]): string {
     const shown = names.slice(0, 12).join('、');
-    return [
+    const people = names.length
+      ? `参会 ${names.length} 人：\n${names.length > 12 ? `${shown}…` : shown}`
+      : '参会：-';
+    const body = this.joinBlocks([
       '📣 会议通知',
       `《${m.title}》`,
-      `时间：${this.timeLabel(m)}（北京时间）${m.location ? `｜地点：${m.location}` : ''}`,
-      `主持人：${m.owner?.name ?? '-'}`,
-      `议题：${(m.agenda ?? '').trim() || '-'}`,
-      `参会 ${names.length} 人：${names.length > 12 ? `${shown}…` : shown || '-'}`,
+      [
+        `时间：${this.timeLabel(m)}（北京时间）`,
+        m.location ? `地点：${m.location}` : null,
+        `主持人：${m.owner?.name ?? '-'}`,
+        `议题：${(m.agenda ?? '').trim() || '-'}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      people,
       `会前材料：${this.materialLabel(m)}`,
-      ...this.tail(m.id),
-    ].join('\n');
+    ]);
+    return `${body}\n\n${this.tail(m.id).filter(Boolean).join('\n')}`;
+  }
+
+  /**
+   * 展开发群正文占位符；若发起人手改过 notifyGroupText 则以其为准
+   * 支持：{{title}} {{time}} {{location}} {{host}} {{agenda}} {{participants}} {{count}} {{material}} {{link}}
+   */
+  private expandGroupText(raw: string, m: NotifyMeeting, names: string[]): string {
+    const shown = names.slice(0, 12).join('、');
+    const participants = names.length ? (names.length > 12 ? `${shown}…` : shown) : '-';
+    const link = this.siteLink(m.id);
+    const map: Record<string, string> = {
+      title: m.title,
+      time: `${this.timeLabel(m)}（北京时间）`,
+      location: (m.location || '').trim() || '待定',
+      host: m.owner?.name ?? '-',
+      agenda: (m.agenda ?? '').trim() || '-',
+      participants,
+      count: String(names.length),
+      material: this.materialLabel(m),
+      link,
+    };
+    let text = raw.replace(/\{\{\s*(title|time|location|host|agenda|participants|count|material|link)\s*\}\}/gi, (_, k: string) => map[k.toLowerCase()] ?? '');
+    if (!text.includes(link) && !/\{\{\s*link\s*\}\}/i.test(raw)) {
+      text = `${text.trimEnd()}\n\n进入系统查看会议详情 → ${link}\n—— 来自 MyOrgniz 团队协作系统`;
+    }
+    return text.trim();
+  }
+
+  /** 组装发布群通知（群）：优先手改正文 */
+  private textGroup(m: NotifyMeeting, names: string[]): string {
+    const custom = (m.notifyGroupText || '').trim();
+    if (custom) return this.expandGroupText(custom, m, names);
+    return this.textGroupDefault(m, names);
   }
 
   /** 组装开始提醒正文（私聊） */
