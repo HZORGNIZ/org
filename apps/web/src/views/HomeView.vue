@@ -43,11 +43,23 @@
         <span class="dash-label">工时排名</span>
         <b class="dash-num">{{ myHoursRank ? '第' + myHoursRank + '名' : '—' }}</b>
       </button>
-      <button type="button" class="dash-cell" title="到岗预约：全员可预约来公司时间" @click="$router.push('/office-visits')">
+      <button
+        type="button"
+        class="dash-cell dash-office"
+        title="到岗预约：全员可预约来公司时间"
+        @click="$router.push('/office-visits')"
+      >
         <span class="dash-label">到岗预约</span>
         <b class="dash-num dash-link">去预约</b>
       </button>
     </div>
+
+    <!-- 手机端醒目入口：底栏无「到岗」时靠顶栏日历 + 本条直达 -->
+    <button type="button" class="mobile-office-cta" @click="$router.push('/office-visits')">
+      <span class="mcta-title">到岗预约</span>
+      <span class="mcta-sub">全员可预约来公司时间 · 点此登记</span>
+      <span class="mcta-go">去预约</span>
+    </button>
 
     <!-- 播报 + 右侧栏收起：同一行（播报占满剩余宽度，收起按钮贴最右；手机不显示按钮） -->
     <div class="broadcast-row">
@@ -1840,6 +1852,60 @@ onMounted(() => {
   .dash-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
+  }
+  /* 手机把「到岗预约」提到看板第一格，避免滚到第 5 行才看见 */
+  .dash-office {
+    order: -1;
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+    padding: 10px 14px;
+  }
+  .dash-office .dash-label {
+    font-size: 14px;
+  }
+  .dash-office .dash-num {
+    font-size: 15px;
+  }
+}
+.mobile-office-cta {
+  display: none;
+}
+@media (max-width: 767.98px) {
+  .mobile-office-cta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin-top: 10px;
+    padding: 12px 14px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #f0f9eb 0%, #e8f5e1 55%, #ecf5ff 100%);
+    box-shadow: inset 0 0 0 1px rgba(103, 194, 58, 0.28);
+    text-align: left;
+    cursor: pointer;
+  }
+  .mcta-title {
+    font-weight: 700;
+    font-size: 15px;
+    color: #3d7a1c;
+    flex-shrink: 0;
+  }
+  .mcta-sub {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: #606266;
+    line-height: 1.35;
+  }
+  .mcta-go {
+    flex-shrink: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: #67c23a;
   }
 }
 .hero-stats {

@@ -78,6 +78,14 @@
     <header v-else class="header">
       <div class="header-title" @click="$router.push('/')">MyOrgNiz</div>
       <div class="header-actions">
+        <el-icon
+          class="header-icon"
+          :class="{ active: activeMenu === '/office-visits' }"
+          title="到岗预约"
+          @click="$router.push('/office-visits')"
+        >
+          <Calendar />
+        </el-icon>
         <el-badge :value="app.unreadCount" :hidden="!app.unreadCount" :max="99">
           <el-icon class="header-icon" @click="$router.push('/notifications')">
             <Bell />
@@ -398,6 +406,10 @@ onUnmounted(() => {
   font-size: 20px;
   cursor: pointer;
   color: #e8f1ff;
+}
+.header-icon.active {
+  color: #fff;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.55));
 }
 .header-avatar {
   cursor: pointer;

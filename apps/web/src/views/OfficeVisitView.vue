@@ -393,4 +393,29 @@ onMounted(load);
 .muted {
   color: #909399;
 }
+@media (max-width: 767.98px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .head-actions {
+    width: 100%;
+  }
+  .head-actions :deep(.el-button) {
+    flex: 1;
+  }
+  .days {
+    grid-template-columns: 1fr;
+  }
+  .chip {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .chip-acts {
+    justify-content: flex-end;
+  }
+  .row2 {
+    grid-template-columns: 1fr;
+  }
+}
 </style>
