@@ -2222,8 +2222,10 @@ export class ProjectsService {
 
   /** 阶段状态：未开始 / 进行中 / 已完成 */
   private static readonly SCHEDULE_STATUS = ['PLANNED', 'DOING', 'DONE'];
-  /** 单项目阶段条数上限（防误提交把表撑爆） */
-  private static readonly SCHEDULE_MAX = 30;
+  /** 单项目阶段条数上限（多期合计；防误提交把表撑爆） */
+  private static readonly SCHEDULE_MAX = 60;
+  /** 期数上限 */
+  private static readonly SCHEDULE_WAVE_MAX = 8;
 
   /** Date → 北京墙钟日期串 'YYYY-MM-DD'（行内日期字段都存 UTC 午夜，故等价于 toISOString 前缀） */
   private bjDateStr(v: Date | null | undefined): string | null {
@@ -2244,7 +2246,7 @@ export class ProjectsService {
         status: true,
         startDate: true,
         endDate: true,
-        schedule: { orderBy: [{ sortOrder: 'asc' }, { startDate: 'asc' }] },
+        schedule: { orderBy: [{ wave: 'asc' }, { sortOrder: 'asc' }, { startDate: 'asc' }] },
       },
     });
     if (!project) throw new NotFoundException('项目不存在或无权限');
@@ -2256,8 +2258,11 @@ export class ProjectsService {
       // 工期按「含首尾」算：9-01~9-03 = 3 天
       const days = Math.max(1, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1);
       const overdue = s.status !== 'DONE' && today! > end;
+      const wave = s.wave || 1;
       return {
         id: s.id,
+        wave,
+        waveName: s.waveName || `第${wave}期`,
         name: s.name,
         startDate: start,
         endDate: end,
@@ -2268,6 +2273,16 @@ export class ProjectsService {
         overdue,
       };
     });
+    const waveMap = new Map<number, { wave: number; waveName: string; items: typeof items }>();
+    for (const it of items) {
+      const cur = waveMap.get(it.wave) || { wave: it.wave, waveName: it.waveName, items: [] as typeof items };
+      cur.waveName = it.waveName || cur.waveName;
+      cur.items.push(it);
+      waveMap.set(it.wave, cur);
+    }
+    // 默认至少有第一期入口（即便尚无阶段）
+    if (!waveMap.has(1)) waveMap.set(1, { wave: 1, waveName: '第一期', items: [] });
+    const waves = [...waveMap.values()].sort((a, b) => a.wave - b.wave);
     return {
       projectId: project.id,
       projectName: project.name,
@@ -2277,8 +2292,10 @@ export class ProjectsService {
       today,
       canEdit,
       items,
+      waves,
       summary: {
         total: items.length,
+        waveCount: waves.length,
         done: items.filter((x) => x.status === 'DONE').length,
         doing: items.filter((x) => x.status === 'DOING').length,
         planned: items.filter((x) => x.status === 'PLANNED').length,
@@ -2287,12 +2304,20 @@ export class ProjectsService {
     };
   }
 
-  /** 保存排期（全量替换；仅项目负责人/管理员）：按传入顺序落 sortOrder，校验名称与起止日 */
+  /** 保存排期（全量替换；仅项目负责人/管理员）：按传入顺序落 sortOrder；支持 wave/waveName 多期 */
   async saveSchedule(
     projectId: string,
     userId: string,
     role: string,
-    items: { name?: string; startDate?: string; endDate?: string; status?: string; note?: string | null }[],
+    items: {
+      name?: string;
+      startDate?: string;
+      endDate?: string;
+      status?: string;
+      note?: string | null;
+      wave?: number;
+      waveName?: string;
+    }[],
   ) {
     const project = await this.prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
     if (!project) throw new NotFoundException('项目不存在');
@@ -2301,6 +2326,11 @@ export class ProjectsService {
     if (items.length > ProjectsService.SCHEDULE_MAX) {
       throw new BadRequestException(`阶段最多 ${ProjectsService.SCHEDULE_MAX} 条`);
     }
+    const waveNos = new Set(items.map((it) => Math.max(1, Number(it?.wave) || 1)));
+    if (waveNos.size > ProjectsService.SCHEDULE_WAVE_MAX) {
+      throw new BadRequestException(`期数最多 ${ProjectsService.SCHEDULE_WAVE_MAX} 期`);
+    }
+    const cnWave = (n: number) => `第${n}期`;
     const rows = items.map((it, i) => {
       const name = String(it?.name ?? '').trim();
       if (!name) throw new BadRequestException(`第 ${i + 1} 个阶段缺名称`);
@@ -2314,8 +2344,12 @@ export class ProjectsService {
       if (!ProjectsService.SCHEDULE_STATUS.includes(status)) {
         throw new BadRequestException(`阶段「${name}」的状态不合法`);
       }
+      const wave = Math.min(ProjectsService.SCHEDULE_WAVE_MAX, Math.max(1, Number(it?.wave) || 1));
+      const waveName = String(it?.waveName || cnWave(wave)).trim().slice(0, 20) || cnWave(wave);
       return {
         projectId,
+        wave,
+        waveName,
         name: name.slice(0, 40),
         startDate,
         endDate,

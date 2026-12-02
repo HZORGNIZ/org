@@ -6,7 +6,9 @@ import { Roles } from '../../common/roles.decorator';
 import { PbcService } from '../pbc/pbc.service';
 import { AiJobPatch, AiMgmtService } from './ai-mgmt.service';
 import { AiPbcAdminService } from './ai-pbc-admin.service';
+import { AiScheduleAdminService } from './ai-schedule-admin.service';
 import { AiTaskDecomposeService, DecomposeMode, ProposedTask } from './ai-task-decompose.service';
+import { AiTaskGapService } from './ai-task-gap.service';
 
 /** AI 管理（仅系统管理员） */
 @Controller('ai-mgmt')
@@ -16,6 +18,8 @@ export class AiMgmtController {
   constructor(
     private aiMgmt: AiMgmtService,
     private taskDecompose: AiTaskDecomposeService,
+    private taskGap: AiTaskGapService,
+    private scheduleAdmin: AiScheduleAdminService,
     private pbcAdmin: AiPbcAdminService,
     private pbc: PbcService,
   ) {}
@@ -104,6 +108,96 @@ export class AiMgmtController {
     @Body() body: { tasks?: Array<Partial<ProposedTask>> },
   ) {
     return this.taskDecompose.commit(me, body || {});
+  }
+
+  /** 任务缺口扫描（按项目/部门） */
+  @Get('task-gaps')
+  taskGaps(
+    @Query('scope') scope?: string,
+    @Query('threshold') threshold?: string,
+    @Query('onlySparse') onlySparse?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.taskGap.gaps({
+      scope: scope === 'department' ? 'department' : 'project',
+      threshold: threshold ? Number(threshold) : undefined,
+      onlySparse: onlySparse === '0' || onlySparse === 'false' ? false : true,
+      q,
+    });
+  }
+
+  @Get('task-chase')
+  taskChaseGet() {
+    return this.taskGap.getChase();
+  }
+
+  @Post('task-chase')
+  taskChaseSave(
+    @Body()
+    body: {
+      template?: string | null;
+      conversationIds?: string[];
+      departmentIds?: string[];
+      projectIds?: string[];
+      threshold?: number;
+    },
+  ) {
+    return this.taskGap.saveChase(body || {});
+  }
+
+  @Post('task-chase/remind/draft')
+  taskChaseDraft(
+    @Body()
+    body: {
+      scope?: 'project' | 'department';
+      ids?: string[];
+      threshold?: number;
+      template?: string | null;
+      conversationIds?: string[];
+      departmentIds?: string[];
+      projectIds?: string[];
+    },
+  ) {
+    return this.taskGap.draftRemind(body || {});
+  }
+
+  @Post('task-chase/remind')
+  taskChaseRemind(
+    @Body()
+    body: {
+      content?: string;
+      conversationIds?: string[];
+      scope?: 'project' | 'department';
+      ids?: string[];
+      threshold?: number;
+      template?: string | null;
+    },
+  ) {
+    return this.taskGap.remind(body || {});
+  }
+
+  /** 自然语言布置：一段话 → 多项目任务预览（默认负责人） */
+  @Post('task-decompose/brief-preview')
+  taskBriefPreview(
+    @CurrentUser() me: CurrentUserPayload,
+    @Body() body: { brief?: string; assignToOwner?: boolean; month?: string },
+  ) {
+    return this.taskGap.briefPreview(me, body || {});
+  }
+
+  /** 对缺口项目一键预览分解 */
+  @Post('task-decompose/gap-preview')
+  taskGapPreview(
+    @CurrentUser() me: CurrentUserPayload,
+    @Body() body: { projectIds?: string[]; month?: string; notes?: string; extraHint?: string },
+  ) {
+    return this.taskGap.gapDecomposePreview(me, body || {});
+  }
+
+  /** AI 排期管理：缺排期 / 不合理 */
+  @Get('schedule-overview')
+  scheduleOverview(@Query('issue') issue?: string, @Query('q') q?: string) {
+    return this.scheduleAdmin.overview({ issue, q });
   }
 
   // ---- AI 管理 PBC ----

@@ -489,11 +489,14 @@ model ProjectMilestone {
   @@index([projectId, dueDate])
 }
 
-// 项目排期计划（详情页「排期计划」页签）：一个项目按阶段铺开的时间计划
+// 项目排期计划（详情页「排期计划」页签）：一个项目按「期数」分组，每期内再铺阶段
+// 期数：默认第一期；可添加第二期/第三期… 再分别排阶段
 // 与 ProjectMilestone 的区别：里程碑只有单个到期日（用于审批与健康度），排期阶段有「开始~结束」区间与状态
 model ProjectScheduleItem {
   id        String   @id @default(cuid())
   projectId String
+  wave      Int      @default(1) // 期数序号：1=第一期，2=第二期…
+  waveName  String   @default("第一期") // 期数展示名，可改
   name      String // 阶段名：需求评审/开发/测试/联调/上线/验收，可自定义
   startDate DateTime // 阶段开始（北京墙钟日期，仅到日，存 UTC 午夜）
   endDate   DateTime // 阶段结束（同上）
@@ -505,6 +508,7 @@ model ProjectScheduleItem {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  @@index([projectId, wave, sortOrder])
   @@index([projectId, sortOrder])
 }
 

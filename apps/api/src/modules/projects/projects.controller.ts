@@ -224,7 +224,15 @@ export class ProjectsController {
     @CurrentUser() user: CurrentUserPayload,
     @Body()
     body: {
-      items?: { name?: string; startDate?: string; endDate?: string; status?: string; note?: string | null }[];
+      items?: {
+        name?: string;
+        startDate?: string;
+        endDate?: string;
+        status?: string;
+        note?: string | null;
+        wave?: number;
+        waveName?: string;
+      }[];
     },
   ) {
     return this.projects.saveSchedule(id, user.id, user.role, body?.items ?? []);

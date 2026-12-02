@@ -12,7 +12,9 @@ import { AiScoreService } from './ai-score.service';
 import { AiScoreWorker } from './ai-score.worker';
 import { PbcModule } from '../pbc/pbc.module';
 import { AiPbcAdminService } from './ai-pbc-admin.service';
+import { AiScheduleAdminService } from './ai-schedule-admin.service';
 import { AiTaskDecomposeService } from './ai-task-decompose.service';
+import { AiTaskGapService } from './ai-task-gap.service';
 import { PbcChaseBootstrap } from './pbc-chase.bootstrap';
 import { PbcChaseQueue } from './pbc-chase.queue';
 import { PbcChaseWorker } from './pbc-chase.worker';
@@ -23,6 +25,8 @@ import { PbcChaseWorker } from './pbc-chase.worker';
   providers: [
     AiMgmtService,
     AiTaskDecomposeService,
+    AiTaskGapService,
+    AiScheduleAdminService,
     AiPbcAdminService,
     PbcChaseQueue,
     PbcChaseWorker,

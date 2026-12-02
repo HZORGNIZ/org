@@ -1381,6 +1381,19 @@ export const aiMgmtApi = {
   deleteGroup: (id: string) => api.del(`/ai-mgmt/groups/${id}`),
   /** AI 任务管理：范围选项 */
   taskDecomposeOptions: () => api.get<any>('/ai-mgmt/task-decompose/options'),
+  /** AI 排期健康扫描 */
+  scheduleOverview: (params?: { issue?: string; q?: string }) => api.get<any>('/ai-mgmt/schedule-overview', params),
+  /** 任务缺口扫描 */
+  taskGaps: (params?: { scope?: 'project' | 'department'; threshold?: number; onlySparse?: boolean; q?: string }) =>
+    api.get<any>('/ai-mgmt/task-gaps', params),
+  taskChaseGet: () => api.get<any>('/ai-mgmt/task-chase'),
+  taskChaseSave: (data: any) => api.post<any>('/ai-mgmt/task-chase', data),
+  taskChaseDraft: (data: any) => api.post<any>('/ai-mgmt/task-chase/remind/draft', data),
+  taskChaseRemind: (data: any) => api.post<any>('/ai-mgmt/task-chase/remind', data),
+  taskBriefPreview: (data: { brief: string; assignToOwner?: boolean; month?: string }) =>
+    api.post<any>('/ai-mgmt/task-decompose/brief-preview', data),
+  taskGapPreview: (data: { projectIds: string[]; month?: string; notes?: string; extraHint?: string }) =>
+    api.post<any>('/ai-mgmt/task-decompose/gap-preview', data),
   /** AI 一键分解预览（不落库）：排期 + 成员 PBC */
   taskDecomposePreview: (data: {
     mode: 'project' | 'department' | 'all';

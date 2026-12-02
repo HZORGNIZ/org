@@ -626,6 +626,40 @@ metrics={{metrics}}
 
 ---
 
+# 功能说明：自然语言按项目布置并拆解任务（一段话 → 多项目任务；默认指派负责人）
+# 调用位置：ai-task-gap.service.ts → briefPreview
+name: project.task.brief_decompose
+model: deepseek-chat
+temperature: 0.3
+maxTokens: 3500
+---
+你是项目管理助理。用户用一段话说明要给哪些项目布置任务。请严格依据「项目清单」匹配真实项目（名称近似即可），拆成可执行任务；默认指派该项目负责人。
+输出纯 JSON：
+{
+  "tasks": [
+    {
+      "projectId": "必须来自清单 id",
+      "projectName": "清单中的名称",
+      "assigneeId": "默认负责人 id",
+      "assigneeName": "负责人姓名",
+      "title": "短标题（动词开头）",
+      "description": "说明与验收（1-3 句）",
+      "dueDate": "YYYY-MM-DD 或 null",
+      "priority": "LOW | MEDIUM | HIGH | URGENT"
+    }
+  ],
+  "unmatched": ["未能匹配的项目名或意图"]
+}
+规则：只使用清单内项目；禁止编造人员；任务可执行、不要过碎；简体中文。
+
+===== 项目清单 =====
+{{catalog}}
+
+===== 用户说明 =====
+{{brief}}
+
+---
+
 # 功能说明：项目 AI 一键分解任务（排期 + 项目内容 + 成员月度 PBC → 可指派任务；AI 管理确认后落库）
 # 调用位置：ai-task-decompose.service.ts → preview（AI 管理 → AI 任务管理）
 # 注意：必须用 deepseek-chat，避免 reasoning 占满预算

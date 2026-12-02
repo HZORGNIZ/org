@@ -13,9 +13,18 @@
         </div>
       </el-tab-pane>
 
+      <!-- ========== AI 排期管理 ========== -->
+      <el-tab-pane label="AI排期管理" name="schedule">
+        <div class="page-card">
+          <AiScheduleAdminPanel ref="schedulePanelRef" />
+        </div>
+      </el-tab-pane>
+
       <!-- ========== AI 任务管理 ========== -->
       <el-tab-pane label="AI 任务管理" name="tasks">
         <div class="page-card">
+          <AiTaskGapPanel @preview-tasks="onGapPreviewTasks" />
+          <el-divider content-position="left">排期 + PBC 分解</el-divider>
           <div class="muted tip">
             结合项目<strong>排期/内容</strong>与成员本月<strong>PBC（个人业务承诺）</strong>，AI 一键拆成可执行任务并指派。
             支持按项目批量、按部门、或全员相关项目；确认后写入各项目任务看板。
@@ -443,7 +452,9 @@ import { aiMgmtApi } from '../api';
 import AiDeptGroupsPanel from '../components/AiDeptGroupsPanel.vue';
 import AiPbcAdminPanel from '../components/AiPbcAdminPanel.vue';
 import AiPbcReviewPanel from '../components/AiPbcReviewPanel.vue';
+import AiScheduleAdminPanel from '../components/AiScheduleAdminPanel.vue';
 import AiScoreAdminPanel from '../components/AiScoreAdminPanel.vue';
+import AiTaskGapPanel from '../components/AiTaskGapPanel.vue';
 
 function thisMonth() {
   const d = new Date();
@@ -496,6 +507,7 @@ const tdCommitting = ref(false);
 const tdOptionsLoaded = ref(false);
 const pbcPanelRef = ref<{ reload?: () => void } | null>(null);
 const pbcReviewPanelRef = ref<{ reload?: () => void } | null>(null);
+const schedulePanelRef = ref<{ reload?: () => void } | null>(null);
 
 async function loadTdOptions() {
   try {
@@ -526,9 +538,25 @@ function onTdAssigneeChange(row: any, id: string) {
   }
 }
 
+/** 缺口扫描「AI 补任务」把预览灌进下方排期+PBC 分解表 */
+function onGapPreviewTasks(payload: { tasks: any[]; membersByProject: Record<string, any[]> }) {
+  tdTasks.value = payload.tasks || [];
+  tdProjectMembers.value = payload.membersByProject || {};
+  tdMeta.value = {
+    month: td.month,
+    projectCount: new Set(tdTasks.value.map((t) => t.projectId)).size,
+    taskCount: tdTasks.value.length,
+    degradedCount: 0,
+  };
+  if (tdTasks.value.length) {
+    ElMessage.success(`缺口补任务预览 ${tdTasks.value.length} 条，请在下方确认创建`);
+  }
+}
+
 function onTabChange(name: string | number) {
   const n = String(name);
   if (n === 'tasks' && !tdOptionsLoaded.value) loadTdOptions();
+  if (n === 'schedule') schedulePanelRef.value?.reload?.();
   if (n === 'pbc-review') pbcReviewPanelRef.value?.reload?.();
   if (n === 'groups') {
     loadGroups();
