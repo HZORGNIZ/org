@@ -2,16 +2,9 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { CN_OFFSET_MS, fmtBeijingDate } from '../../common/beijing-time';
 import { PrismaService } from '../../common/prisma.service';
 import { AiService } from '../ai/ai.service';
+import { diagnoseSchedule, ScheduleIssueCode } from './schedule-diagnose';
 
-export type ScheduleIssueCode =
-  | 'NO_SCHEDULE'
-  | 'NO_PLAN_DATES'
-  | 'OUTSIDE_PLAN'
-  | 'OVERLAP'
-  | 'GAP'
-  | 'OVERDUE_PHASE'
-  | 'SINGLE_WAVE_LONG'
-  | 'EMPTY_WAVE';
+export type { ScheduleIssueCode };
 
 type ProposedStage = {
   wave: number;
@@ -88,107 +81,29 @@ export class AiScheduleAdminService {
     });
 
     const rows = projects.map((p) => {
-      const planStart = this.bjDateStr(p.startDate);
-      const planEnd = this.bjDateStr(p.endDate);
-      const items = p.schedule.map((s) => ({
-        id: s.id,
-        wave: s.wave || 1,
-        waveName: s.waveName || `第${s.wave || 1}期`,
-        name: s.name,
-        startDate: this.bjDateStr(s.startDate)!,
-        endDate: this.bjDateStr(s.endDate)!,
-        status: s.status,
-      }));
-      const issues: Array<{ code: ScheduleIssueCode; message: string }> = [];
-
-      if (!items.length) {
-        issues.push({ code: 'NO_SCHEDULE', message: '尚未填写排期阶段' });
-      }
-      if (!planStart || !planEnd) {
-        issues.push({ code: 'NO_PLAN_DATES', message: '项目未设定计划起止日期' });
-      }
-
-      const waves = new Map<number, typeof items>();
-      for (const it of items) {
-        const list = waves.get(it.wave) || [];
-        list.push(it);
-        waves.set(it.wave, list);
-      }
-      if (waves.size > 0) {
-        for (const [w, list] of waves) {
-          if (!list.length) {
-            issues.push({ code: 'EMPTY_WAVE', message: `第${w}期没有阶段` });
-            continue;
-          }
-          const sorted = [...list].sort((a, b) => a.startDate.localeCompare(b.startDate));
-          for (let i = 0; i < sorted.length; i++) {
-            const cur = sorted[i];
-            if (planStart && cur.startDate < planStart) {
-              issues.push({
-                code: 'OUTSIDE_PLAN',
-                message: `${cur.waveName}「${cur.name}」开始早于项目计划期`,
-              });
-            }
-            if (planEnd && cur.endDate > planEnd) {
-              issues.push({
-                code: 'OUTSIDE_PLAN',
-                message: `${cur.waveName}「${cur.name}」结束晚于项目计划期`,
-              });
-            }
-            if (cur.status !== 'DONE' && today > cur.endDate) {
-              issues.push({
-                code: 'OVERDUE_PHASE',
-                message: `${cur.waveName}「${cur.name}」已逾期未完成`,
-              });
-            }
-            if (i > 0) {
-              const prev = sorted[i - 1];
-              if (cur.startDate < prev.endDate) {
-                issues.push({
-                  code: 'OVERLAP',
-                  message: `${cur.waveName}「${prev.name}」与「${cur.name}」时间重叠`,
-                });
-              } else if (this.dayDiff(prev.endDate, cur.startDate) > 7) {
-                issues.push({
-                  code: 'GAP',
-                  message: `${cur.waveName}「${prev.name}」到「${cur.name}」间隔超过 7 天`,
-                });
-              }
-            }
-          }
-        }
-        if (waves.size === 1 && planStart && planEnd && this.dayDiff(planStart, planEnd) + 1 >= 120) {
-          issues.push({
-            code: 'SINGLE_WAVE_LONG',
-            message: '项目计划期超过约 4 个月且仅有一期，建议拆成多期排期',
-          });
-        }
-      }
-
-      const seen = new Set<string>();
-      const uniq = issues.filter((x) => {
-        const k = x.code + '|' + x.message;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
+      const diag = diagnoseSchedule({
+        startDate: p.startDate,
+        endDate: p.endDate,
+        schedule: p.schedule,
+        today,
       });
-
-      const severity = uniq.some((x) => x.code === 'NO_SCHEDULE' || x.code === 'OVERDUE_PHASE')
-        ? 'high'
-        : uniq.length
-          ? 'medium'
-          : 'ok';
-
+      const waves = new Map<number, typeof p.schedule>();
+      for (const s of p.schedule) {
+        const w = s.wave || 1;
+        const list = waves.get(w) || [];
+        list.push(s);
+        waves.set(w, list);
+      }
       return {
         id: p.id,
         name: p.name,
         status: p.status,
         ownerName: p.owner?.name || '',
         departmentNames: p.departments.map((d) => d.department.name).filter(Boolean),
-        planStart,
-        planEnd,
-        scheduleCount: items.length,
-        waveCount: waves.size || 0,
+        planStart: diag.planStart,
+        planEnd: diag.planEnd,
+        scheduleCount: diag.scheduleCount,
+        waveCount: diag.waveCount,
         waves: [...waves.entries()]
           .sort((a, b) => a[0] - b[0])
           .map(([wave, list]) => ({
@@ -196,9 +111,9 @@ export class AiScheduleAdminService {
             waveName: list[0]?.waveName || `第${wave}期`,
             stageCount: list.length,
           })),
-        issues: uniq,
-        severity,
-        issueCodes: [...new Set(uniq.map((x) => x.code))],
+        issues: diag.issues,
+        severity: diag.severity,
+        issueCodes: diag.issueCodes,
       };
     });
 

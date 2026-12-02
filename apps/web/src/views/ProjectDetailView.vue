@@ -112,6 +112,22 @@
         </div>
       </el-tab-pane>
 
+      <el-tab-pane name="anomaly" lazy>
+        <template #label>
+          AI异常检测
+          <span v-if="anomalyBadge > 0" class="tab-dot" />
+          <el-badge v-if="anomalyBadge > 0" :value="anomalyBadge" :max="99" class="tab-badge" />
+        </template>
+        <div class="page-card">
+          <AiAnomalyPanel
+            mode="project"
+            :project-id="project.id"
+            @counts="onAnomalyCounts"
+            @goto-tab="setTab"
+          />
+        </div>
+      </el-tab-pane>
+
         <el-tab-pane name="overview">
           <template #label>概览</template>
       <!-- 即将召开的会议横幅：一进项目就能看到最近一场会议（点击直达会议详情） -->
@@ -1225,6 +1241,7 @@ import ProjectMemberSchedulePanel from '../components/ProjectMemberSchedulePanel
 import ProjectHardwarePanel from '../components/ProjectHardwarePanel.vue';
 import ProjectGithubPanel from '../components/ProjectGithubPanel.vue';
 import AiScorePanel from '../components/AiScorePanel.vue';
+import AiAnomalyPanel from '../components/AiAnomalyPanel.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -1232,7 +1249,21 @@ const auth = useAuthStore();
 
 const project = ref<any>(null);
 // 重点板块改由 Tab 分组展示；Tab 状态写入 ?tab= 便于深链（首页/消息里的「项目日报」入口可直接跳到日报 Tab）
-const TAB_NAMES = ['ai-score', 'overview', 'schedule', 'daily', 'worktime', 'tasks', 'hardware', 'github', 'meetings', 'weekly', 'docs', 'retro'];
+const TAB_NAMES = ['ai-score', 'anomaly', 'overview', 'schedule', 'daily', 'worktime', 'tasks', 'hardware', 'github', 'meetings', 'weekly', 'docs', 'retro'];
+const anomalyBadge = ref(0);
+function onAnomalyCounts(payload: { total: number }) {
+  anomalyBadge.value = payload.total || 0;
+}
+async function loadAnomalyBadge() {
+  const id = project.value?.id;
+  if (!id) return;
+  try {
+    const d = await projectsApi.aiAnomalies(id);
+    anomalyBadge.value = d?.badgeCount || 0;
+  } catch {
+    anomalyBadge.value = 0;
+  }
+}
 const activeTab = computed({
   get: () => {
     const q = String(route.query.tab ?? '');
@@ -2601,6 +2632,7 @@ async function load() {
     loadDocCenter(); // 文档中心聚合，失败不阻断详情
     loadNotes(); // 项目纪要，失败不阻断详情
     loadChatUnread(); // 项目群未读红点，失败不阻断详情
+    loadAnomalyBadge(); // AI 异常 Tab 红点，失败不阻断详情
     syncEditForm();
     transferUserId.value = '';
   } catch (e: any) {
@@ -3010,6 +3042,23 @@ const infoOpen = ref(false);
   align-items: start;
 }
 /* ---- Tab 分组：一次只看一组重点板块，代替原来一拉到头的瀑布流 ---- */
+.tab-badge {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.tab-badge :deep(.el-badge__content) {
+  position: static;
+  transform: none;
+}
+.tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--el-color-danger);
+  vertical-align: super;
+}
 .pd-tabs :deep(> .el-tabs__content) {
   padding: 0;
 }

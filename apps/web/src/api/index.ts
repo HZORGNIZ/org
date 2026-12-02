@@ -134,6 +134,12 @@ export const projectsApi = {
   dingtalkGroups: () => api.get<any[]>('/projects/dingtalk-groups'),
   resolveDingtalkGroup: (name: string) => api.post<any>('/projects/dingtalk-group/resolve', { name }),
   myUpdates: () => api.get<any[]>('/projects/my-updates'),
+  /** 可见项目异常摘要（列表红点 / 异常标） */
+  anomalySummary: () => api.get<{ today: string; items: any[] }>('/projects/anomaly-summary'),
+  /** 单项目 AI 异常检测 */
+  aiAnomalies: (id: string) => api.get<any>(`/projects/${id}/ai-anomalies`),
+  /** 个人工作台 AI 异常 */
+  myAiAnomalies: () => api.get<any>('/projects/my-ai-anomalies'),
   /** 首页每项目进展展示条数（管理员）：{ count } 0~10 */
   homeDisplay: () => api.get<any>('/projects/home-display'),
   /** 修改首页展示条数（管理员；保存后首页立即生效） */

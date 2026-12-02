@@ -17,6 +17,7 @@ import { requestMeta } from '../../common/access-log';
 import { CurrentUser, CurrentUserPayload } from '../../common/current-user.decorator';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { Roles } from '../../common/roles.decorator';
+import { AiAnomalyService } from './ai-anomaly.service';
 import { ProjectHealthService } from './project-health.service';
 import { ProjectCreatePayload, ProjectsService } from './projects.service';
 
@@ -26,6 +27,7 @@ export class ProjectsController {
   constructor(
     private projects: ProjectsService,
     private health: ProjectHealthService,
+    private anomalies: AiAnomalyService,
   ) {}
 
   @Get()
@@ -35,6 +37,18 @@ export class ProjectsController {
   ) {
     // ?archived=true 返回已存档项目（供恢复）；默认返回进行中的项目
     return this.projects.list(user.id, user.role, archived === 'true');
+  }
+
+  /** 可见项目异常摘要（列表红点 / 异常标） */
+  @Get('anomaly-summary')
+  anomalySummary(@CurrentUser() user: CurrentUserPayload) {
+    return this.anomalies.anomalySummary(user.id, user.role);
+  }
+
+  /** 个人工作台：与我相关的 AI 异常 */
+  @Get('my-ai-anomalies')
+  myAiAnomalies(@CurrentUser() user: CurrentUserPayload) {
+    return this.anomalies.meAnomalies(user.id, user.role);
   }
 
   /** 已知钉钉群列表（来自已落库消息，用于项目关联群） */
@@ -212,6 +226,12 @@ export class ProjectsController {
   // ---- 项目排期计划（详情页「排期计划」页签）----
 
   /** 排期总览：阶段列表（需求评审/开发/测试/联调/上线/验收…）+ 项目计划期 + 是否可编辑 */
+  /** 单项目 AI 异常检测明细 */
+  @Get(':id/ai-anomalies')
+  projectAiAnomalies(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
+    return this.anomalies.projectAnomalies(user.id, user.role, id);
+  }
+
   @Get(':id/schedule')
   schedule(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
     return this.projects.schedule(id, user.id, user.role);

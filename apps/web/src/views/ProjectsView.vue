@@ -42,6 +42,20 @@
         <div class="proj-head">
           <div class="proj-color" :style="{ background: p.color || '#428bff' }"></div>
           <span class="proj-name ellipsis">{{ p.name }}</span>
+          <span
+            v-if="anomalyMap[p.id]"
+            class="anom-dot"
+            :title="`AI异常 ${anomalyMap[p.id].count} 项`"
+            @click.stop="goAnomaly(p)"
+          />
+          <el-tag
+            v-if="anomalyMap[p.id]"
+            size="small"
+            type="danger"
+            effect="plain"
+            class="status-tag"
+            @click.stop="goAnomaly(p)"
+          >异常</el-tag>
           <!-- 保密项目：锁标记；自己未签署保密协议时额外提示待签（点进去会被协议遮罩拦住） -->
           <el-tag v-if="p.confidential" size="small" type="danger" effect="plain" class="status-tag">🔒 保密</el-tag>
           <el-tag v-if="p.confidential && p.ndaSigned === false" size="small" type="warning" effect="plain" class="status-tag">待签协议</el-tag>
@@ -229,6 +243,26 @@ const pendingCount = ref(0);
 const myAppCount = ref(0);
 const restoringId = ref('');
 const purgingId = ref('');
+/** projectId → { count, severity } */
+const anomalyMap = ref<Record<string, { count: number; severity: string }>>({});
+
+async function loadAnomalySummary() {
+  try {
+    const data = await projectsApi.anomalySummary();
+    const map: Record<string, { count: number; severity: string }> = {};
+    for (const it of data.items || []) {
+      map[it.projectId] = { count: it.count, severity: it.severity };
+    }
+    anomalyMap.value = map;
+  } catch {
+    anomalyMap.value = {};
+  }
+}
+
+function goAnomaly(p: any) {
+  if (viewMode.value === 'trash') return;
+  router.push({ path: `/projects/${p.id}`, query: { tab: 'anomaly' } });
+}
 
 const showCreate = ref(false);
 const creating = ref(false);
@@ -393,6 +427,9 @@ async function load() {
     // 同步拉取待审批/我的申请 计数（失败不阻断）
     pendingCount.value = (await projectsApi.pending().catch(() => [])).length;
     myAppCount.value = (await projectsApi.myApplications().catch(() => [])).length;
+    // 进行中列表：异常红点 / Tag（失败不阻断）
+    if (!archived) void loadAnomalySummary();
+    else anomalyMap.value = {};
   } finally {
     loading.value = false;
   }
@@ -706,6 +743,14 @@ onMounted(async () => {
 .proj-name {
   font-size: var(--fs-lg);
   font-weight: 600;
+}
+.anom-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--el-color-danger);
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px #fff;
 }
 /* 卡片最新纪要行 */
 .proj-note {

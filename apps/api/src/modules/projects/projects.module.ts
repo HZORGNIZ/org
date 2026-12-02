@@ -6,6 +6,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { ProgressQueue } from './progress-queue.service';
 import { ProgressWorker } from './progress.worker';
+import { AiAnomalyService } from './ai-anomaly.service';
 import { ProjectHealthService } from './project-health.service';
 import { ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
@@ -18,7 +19,15 @@ import { ProjectsService } from './projects.service';
 @Module({
   imports: [AiModule, NotificationsModule, IntegrationsModule],
   controllers: [ProjectsController],
-  providers: [ProjectsService, ProjectHealthService, PrismaService, ProgressQueue, ProgressWorker, ConfigService],
-  exports: [ProjectsService, ProjectHealthService],
+  providers: [
+    ProjectsService,
+    ProjectHealthService,
+    AiAnomalyService,
+    PrismaService,
+    ProgressQueue,
+    ProgressWorker,
+    ConfigService,
+  ],
+  exports: [ProjectsService, ProjectHealthService, AiAnomalyService],
 })
 export class ProjectsModule {}

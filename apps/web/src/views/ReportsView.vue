@@ -10,6 +10,13 @@
     <!-- 大 tab：AI评估（首）/ 我的待办 / 日报 / 周报 / PBC / 任务 / …；「我的日程」已迁至管理员菜单「老板分身」 -->
     <el-tabs v-model="tab" class="rm-tabs" @tab-change="onTabChange">
       <el-tab-pane label="AI评估" name="ai-score" lazy />
+      <el-tab-pane name="anomaly" lazy>
+        <template #label>
+          AI异常检测
+          <span v-if="anomalyBadge > 0" class="tab-dot" />
+          <el-badge v-if="anomalyBadge > 0" :value="anomalyBadge" :max="99" class="todo-badge" />
+        </template>
+      </el-tab-pane>
       <el-tab-pane name="todo">
         <template #label>
           我的待办
@@ -36,6 +43,10 @@
 
     <div v-else-if="tab === 'ai-score'" class="page-card">
       <AiScorePanel mode="me" />
+    </div>
+
+    <div v-else-if="tab === 'anomaly'" class="page-card">
+      <AiAnomalyPanel mode="me" @counts="onAnomalyCounts" />
     </div>
 
     <!-- 日报看板 / 工时统计：整宽面板，不需要右侧栏 -->
@@ -740,6 +751,7 @@ import ReportsStatsPanel from '../components/ReportsStatsPanel.vue';
 import WorkSchedulePanel from '../components/WorkSchedulePanel.vue';
 import WorkbenchTodoPanel from '../components/WorkbenchTodoPanel.vue';
 import AiScorePanel from '../components/AiScorePanel.vue';
+import AiAnomalyPanel from '../components/AiAnomalyPanel.vue';
 import IdeasView from './IdeasView.vue';
 import TasksView from './TasksView.vue';
 import ReportDoc from '../components/ReportDoc.vue';
@@ -751,8 +763,8 @@ const route = useRoute();
 const router = useRouter();
 
 // ---- 大 tab（我的待办 / AI评估 / 日报 / 周报 / PBC / 任务 / …）----
-type TabKey = 'todo' | 'ai-score' | 'daily' | 'weekly' | 'pbc' | 'task' | 'board' | 'hours' | 'schedule' | 'ideas';
-const TAB_KEYS: TabKey[] = ['ai-score', 'todo', 'daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas'];
+type TabKey = 'todo' | 'ai-score' | 'anomaly' | 'daily' | 'weekly' | 'pbc' | 'task' | 'board' | 'hours' | 'schedule' | 'ideas';
+const TAB_KEYS: TabKey[] = ['ai-score', 'anomaly', 'todo', 'daily', 'weekly', 'pbc', 'task', 'board', 'hours', 'schedule', 'ideas'];
 const TAB_TYPE: Record<string, 'DAILY' | 'WEEKLY' | 'PBC' | undefined> = {
   daily: 'DAILY',
   weekly: 'WEEKLY',
@@ -779,6 +791,20 @@ const tab = ref<TabKey>(normTab(route.query.tab));
 const todoBadge = ref(0);
 function onTodoCounts(payload: { total: number }) {
   todoBadge.value = payload.total || 0;
+}
+
+/** AI 异常检测角标（进入页先拉摘要；切到 Tab 时面板再刷新） */
+const anomalyBadge = ref(0);
+function onAnomalyCounts(payload: { total: number }) {
+  anomalyBadge.value = payload.total || 0;
+}
+async function prefetchAnomalyBadge() {
+  try {
+    const d = await projectsApi.myAiAnomalies();
+    anomalyBadge.value = d?.badgeCount || 0;
+  } catch {
+    anomalyBadge.value = 0;
+  }
 }
 
 /** 深链：?tab=review 或 ?tab=todo&sub=review → 打开待我审核子页 */
@@ -1823,6 +1849,7 @@ onMounted(async () => {
     router.replace({ query: q });
   }
   myProjects.value = await projectsApi.list();
+  void prefetchAnomalyBadge();
   defaultPeriod();
   // 默认进「我的待办」时不必拉日报列表；切到日报/周报再拉
   if (TAB_TYPE[tab.value]) loadList();
@@ -2200,6 +2227,15 @@ watch(
 .todo-badge :deep(.el-badge__content) {
   position: static;
   transform: none;
+}
+.tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--el-color-danger);
+  vertical-align: super;
 }
 
 /* 文档式时间轴的 .rp-* 样式已上提到全局 styles.css：
