@@ -4,21 +4,19 @@
       <div>
         <div class="page-title">到岗预约</div>
         <div class="muted tip">
-          <template v-if="activeTab === 'week'">
-            <template v-if="data?.canManage">
-              你可填写「开放可来」时段；全员都能在开放窗内点「登记到岗」。同一时段可多人。
-            </template>
-            <template v-else>
-              全员可用：在下方已开放的时段点「登记到岗」即可预约来公司时间；开放时段由管理员/部门负责人填写。
-            </template>
+          <template v-if="activeTab === 'today'">今日实践学习计划中的到岗名单；次日按日报核对：实际到岗标绿、应到未到标橙。</template>
+          <template v-else-if="activeTab === 'board'">
+            展示过去 3 天与未来 7 天（含今天）卡片；名单来自实践学习计划。过去日按日报着色；今日/未来可预约开放时段。
           </template>
-          <template v-else>
-            查看今天之前的开放时段与到岗登记（含已取消）。默认显示近 30 天。
-          </template>
+          <template v-else>查看更早的开放时段与到岗登记（含已取消）。</template>
         </div>
       </div>
       <div class="head-actions">
-        <el-button v-if="activeTab === 'week' && data?.canManage" type="primary" @click="openCreateOpen()">
+        <el-button
+          v-if="(activeTab === 'board' || activeTab === 'today') && data?.canManage"
+          type="primary"
+          @click="openCreateOpen()"
+        >
           开放可来时段
         </el-button>
         <el-button :loading="loading" @click="reload">刷新</el-button>
@@ -26,69 +24,153 @@
     </div>
 
     <el-tabs v-model="activeTab" class="ov-tabs" @tab-change="onTabChange">
-      <el-tab-pane label="近期预约" name="week">
+      <!-- ===== 今日到岗 ===== -->
+      <el-tab-pane label="今日到岗" name="today">
         <div v-if="data" class="summary">
-          <el-tag size="small" type="success" effect="plain">全员可预约</el-tag>
-          <span>开放 {{ data.summary?.openCount ?? 0 }} 段</span>
-          <span>已登记 {{ data.summary?.visitCount ?? 0 }} 人次</span>
-          <span>我的 {{ data.summary?.myVisitCount ?? 0 }} 段</span>
-          <span class="muted">{{ data.from }} ~ {{ data.to }}</span>
+          <el-tag size="small" type="success" effect="plain">今天 {{ data.today }}</el-tag>
+          <span>计划到岗 {{ todayDay?.plannedCount ?? 0 }} 人</span>
+          <span>已预约登记 {{ todayDay?.visitCount ?? 0 }} 人</span>
         </div>
-
-        <div v-if="data && !data.summary?.openCount" class="empty-banner">
-          <template v-if="data.canManage">近 7 天还没有开放时段，点右上角「开放可来时段」后，同事就能来预约。</template>
-          <template v-else>近 7 天暂未开放可来时段，请稍后再看，或提醒管理员/部门负责人先放出时间。</template>
-        </div>
-
-        <div v-loading="loading" class="days">
-          <div v-for="d in data?.days || []" :key="d.date" class="day-card" :class="{ today: d.date === data?.today }">
-            <div class="day-head">
-              <div class="day-title">
-                <b>{{ d.label }}</b>
-                <el-tag v-if="d.date === data?.today" size="small" type="success" effect="plain">今天</el-tag>
-              </div>
-              <div class="muted">到岗 {{ d.visitCount }} 人</div>
+        <div v-loading="loading" class="today-panel">
+          <div v-if="!(todayDay?.planned || []).length" class="empty-banner info">今日实践计划暂无到岗人员。</div>
+          <div v-else class="people-full">
+            <div
+              v-for="p in todayDay?.planned || []"
+              :key="p.userId"
+              class="person-chip planned"
+            >
+              <b>{{ p.userName }}</b>
+              <span class="ranges">{{ (p.ranges || []).join('、') }}</span>
+              <span v-if="p.departmentName" class="muted">{{ p.departmentName }}</span>
             </div>
+          </div>
 
-            <div class="sec">
-              <div class="sec-title">可来时段</div>
-              <div v-if="!d.opens?.length" class="empty">本日暂未开放（有开放后即可预约）</div>
-              <div v-else class="chips">
-                <div v-for="o in d.opens" :key="o.id" class="chip open">
-                  <div class="chip-main">
-                    <b>{{ o.range }}</b>
-                    <span v-if="o.note" class="muted">{{ o.note }}</span>
-                  </div>
-                  <div class="chip-acts">
-                    <el-button size="small" type="primary" @click="openCreateVisit(d, o)">我要预约</el-button>
-                    <el-button v-if="data?.canManage" size="small" text type="danger" @click="removeOpen(o)">删除</el-button>
-                  </div>
+          <div v-if="todayDay" class="sec book-sec">
+            <div class="sec-title">今日开放 / 预约</div>
+            <div v-if="!todayDay.opens?.length" class="empty">本日暂未开放可来时段</div>
+            <div v-else class="chips">
+              <div v-for="o in todayDay.opens" :key="o.id" class="chip open">
+                <div class="chip-main">
+                  <b>{{ o.range }}</b>
+                  <span v-if="o.note" class="muted">{{ o.note }}</span>
+                </div>
+                <div class="chip-acts">
+                  <el-button size="small" type="primary" @click="openCreateVisit(todayDay, o)">我要预约</el-button>
+                  <el-button v-if="data?.canManage" size="small" text type="danger" @click="removeOpen(o)">删除</el-button>
                 </div>
               </div>
             </div>
-
-            <div class="sec">
-              <div class="sec-title">到岗名单</div>
-              <div v-if="!d.visits?.length" class="empty">暂无登记</div>
-              <div v-else class="chips">
-                <div v-for="v in d.visits" :key="v.id" class="chip visit" :class="{ mine: v.mine }">
-                  <div class="chip-main">
-                    <b>{{ v.userName }}</b>
-                    <span>{{ v.range }}</span>
-                    <span v-if="v.departmentName" class="muted">{{ v.departmentName }}</span>
-                    <span v-if="v.note" class="muted">{{ v.note }}</span>
-                  </div>
-                  <el-button v-if="v.mine || data?.canManage" size="small" text type="danger" @click="cancelVisit(v)">
-                    取消
-                  </el-button>
+            <div v-if="todayDay.visits?.length" class="chips mt">
+              <div v-for="v in todayDay.visits" :key="v.id" class="chip visit" :class="{ mine: v.mine }">
+                <div class="chip-main">
+                  <b>{{ v.userName }}</b>
+                  <span>{{ v.range }}</span>
+                  <span v-if="v.departmentName" class="muted">{{ v.departmentName }}</span>
                 </div>
+                <el-button v-if="v.mine || data?.canManage" size="small" text type="danger" @click="cancelVisit(v)">
+                  取消
+                </el-button>
               </div>
             </div>
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="历史记录" name="history">
+      <!-- ===== 到岗看板：过去3 + 未来7 ===== -->
+      <el-tab-pane label="到岗看板" name="board">
+        <div v-if="data" class="summary">
+          <span>{{ data.from }} ~ {{ data.to }}</span>
+          <span>计划人次 {{ data.summary?.plannedTotal ?? 0 }}</span>
+          <span class="present-txt">实际到岗 {{ data.summary?.presentTotal ?? 0 }}</span>
+          <span class="absent-txt">应到未到 {{ data.summary?.absentTotal ?? 0 }}</span>
+        </div>
+        <div class="legend muted">
+          <span class="leg present">实际到岗</span>
+          <span class="leg absent">应到未到</span>
+          <span class="leg planned">计划到岗</span>
+        </div>
+
+        <div v-loading="loading" class="days">
+          <div
+            v-for="d in data?.days || []"
+            :key="d.date"
+            class="day-card"
+            :class="{ today: d.isToday, past: d.isPast }"
+          >
+            <div class="day-head">
+              <div class="day-title">
+                <b>{{ d.label }}</b>
+                <el-tag v-if="d.isToday" size="small" type="success" effect="plain">今天</el-tag>
+                <el-tag v-else-if="d.isPast" size="small" type="info" effect="plain">已过</el-tag>
+              </div>
+              <div class="muted">
+                计划 {{ d.plannedCount }}
+                <template v-if="d.isPast">
+                  · <span class="present-txt">到 {{ d.presentCount }}</span>
+                  · <span class="absent-txt">缺 {{ d.absentCount }}</span>
+                </template>
+              </div>
+            </div>
+
+            <div class="sec">
+              <div class="sec-title">实践计划到岗名单</div>
+              <div v-if="!d.planned?.length" class="empty">本日计划无人到岗</div>
+              <div v-else class="people-full">
+                <div
+                  v-for="p in d.planned"
+                  :key="p.userId"
+                  class="person-chip"
+                  :class="statusClass(p.status, d.isPast)"
+                >
+                  <b>{{ p.userName }}</b>
+                  <span class="ranges">{{ (p.ranges || []).join('、') }}</span>
+                  <span v-if="p.departmentName" class="muted dept">{{ p.departmentName }}</span>
+                  <el-tag v-if="d.isPast && p.status === 'PRESENT'" size="small" type="success" effect="plain">已到</el-tag>
+                  <el-tag v-else-if="d.isPast && p.status === 'ABSENT'" size="small" type="warning" effect="plain">未到</el-tag>
+                </div>
+              </div>
+            </div>
+
+            <template v-if="!d.isPast">
+              <div class="sec">
+                <div class="sec-title">可来时段</div>
+                <div v-if="!d.opens?.length" class="empty">本日暂未开放</div>
+                <div v-else class="chips">
+                  <div v-for="o in d.opens" :key="o.id" class="chip open">
+                    <div class="chip-main">
+                      <b>{{ o.range }}</b>
+                      <span v-if="o.note" class="muted">{{ o.note }}</span>
+                    </div>
+                    <div class="chip-acts">
+                      <el-button size="small" type="primary" @click="openCreateVisit(d, o)">我要预约</el-button>
+                      <el-button v-if="data?.canManage" size="small" text type="danger" @click="removeOpen(o)">删除</el-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="sec">
+                <div class="sec-title">预约登记</div>
+                <div v-if="!d.visits?.length" class="empty">暂无登记</div>
+                <div v-else class="chips">
+                  <div v-for="v in d.visits" :key="v.id" class="chip visit" :class="{ mine: v.mine }">
+                    <div class="chip-main">
+                      <b>{{ v.userName }}</b>
+                      <span>{{ v.range }}</span>
+                      <span v-if="v.departmentName" class="muted">{{ v.departmentName }}</span>
+                    </div>
+                    <el-button v-if="v.mine || data?.canManage" size="small" text type="danger" @click="cancelVisit(v)">
+                      取消
+                    </el-button>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- ===== 更多记录 ===== -->
+      <el-tab-pane label="更多记录" name="history">
         <div class="history-bar">
           <span class="muted">回溯</span>
           <el-radio-group v-model="historyDays" size="small" @change="loadHistory">
@@ -103,7 +185,6 @@
           <span>开放 {{ history.summary?.openCount ?? 0 }} 段</span>
           <span>已登记 {{ history.summary?.visitCount ?? 0 }} 人次</span>
           <span v-if="history.summary?.cancelledCount">已取消 {{ history.summary.cancelledCount }}</span>
-          <span>我的 {{ history.summary?.myVisitCount ?? 0 }} 段</span>
           <span class="muted">{{ history.from }} ~ {{ history.to }}</span>
         </div>
 
@@ -114,12 +195,9 @@
         <div v-loading="historyLoading" class="days">
           <div v-for="d in history?.days || []" :key="'h-' + d.date" class="day-card past">
             <div class="day-head">
-              <div class="day-title">
-                <b>{{ d.label }}</b>
-              </div>
+              <div class="day-title"><b>{{ d.label }}</b></div>
               <div class="muted">到岗 {{ d.visitCount }} 人</div>
             </div>
-
             <div class="sec">
               <div class="sec-title">当时开放时段</div>
               <div v-if="!d.opens?.length" class="empty">无开放记录</div>
@@ -128,12 +206,10 @@
                   <div class="chip-main">
                     <b>{{ o.range }}</b>
                     <span v-if="o.note" class="muted">{{ o.note }}</span>
-                    <span v-if="o.createdByName" class="muted">开放人 {{ o.createdByName }}</span>
                   </div>
                 </div>
               </div>
             </div>
-
             <div class="sec">
               <div class="sec-title">到岗记录</div>
               <div v-if="!d.visits?.length" class="empty">无登记</div>
@@ -149,7 +225,6 @@
                     <span>{{ v.range }}</span>
                     <el-tag v-if="v.status === 'CANCELLED'" size="small" type="info" effect="plain">已取消</el-tag>
                     <span v-if="v.departmentName" class="muted">{{ v.departmentName }}</span>
-                    <span v-if="v.note" class="muted">{{ v.note }}</span>
                   </div>
                 </div>
               </div>
@@ -163,7 +238,12 @@
       <el-form label-position="top">
         <el-form-item label="日期">
           <el-select v-model="openForm.date" class="full">
-            <el-option v-for="d in data?.days || []" :key="d.date" :label="d.label" :value="d.date" />
+            <el-option
+              v-for="d in bookableDays"
+              :key="d.date"
+              :label="d.label"
+              :value="d.date"
+            />
           </el-select>
         </el-form-item>
         <div class="row2">
@@ -225,11 +305,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { officeVisitsApi } from '../api';
 
-const activeTab = ref<'week' | 'history'>('week');
+const activeTab = ref<'today' | 'board' | 'history'>('today');
 const loading = ref(false);
 const historyLoading = ref(false);
 const saving = ref(false);
@@ -237,6 +317,9 @@ const data = ref<any>(null);
 const history = ref<any>(null);
 const historyDays = ref(30);
 const historyLoaded = ref(false);
+
+const todayDay = computed(() => (data.value?.days || []).find((d: any) => d.isToday) || null);
+const bookableDays = computed(() => (data.value?.days || []).filter((d: any) => !d.isPast));
 
 const openDlg = ref(false);
 const openForm = reactive({ date: '', start: '10:00', end: '12:00', note: '' });
@@ -254,10 +337,17 @@ const visitForm = reactive({
   note: '',
 });
 
-async function loadWeek() {
+function statusClass(status: string, isPast: boolean) {
+  if (!isPast) return 'planned';
+  if (status === 'PRESENT') return 'present';
+  if (status === 'ABSENT') return 'absent';
+  return 'planned';
+}
+
+async function loadBoard() {
   loading.value = true;
   try {
-    data.value = await officeVisitsApi.week();
+    data.value = await officeVisitsApi.board();
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '加载失败');
   } finally {
@@ -271,7 +361,7 @@ async function loadHistory() {
     history.value = await officeVisitsApi.history(historyDays.value);
     historyLoaded.value = true;
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '历史加载失败');
+    ElMessage.error(e?.response?.data?.message || '记录加载失败');
   } finally {
     historyLoading.value = false;
   }
@@ -279,7 +369,7 @@ async function loadHistory() {
 
 async function reload() {
   if (activeTab.value === 'history') await loadHistory();
-  else await loadWeek();
+  else await loadBoard();
 }
 
 function onTabChange(name: string | number) {
@@ -287,7 +377,7 @@ function onTabChange(name: string | number) {
 }
 
 function openCreateOpen() {
-  openForm.date = data.value?.today || data.value?.days?.[0]?.date || '';
+  openForm.date = data.value?.today || bookableDays.value[0]?.date || '';
   openForm.start = '10:00';
   openForm.end = '12:00';
   openForm.note = '';
@@ -306,7 +396,7 @@ async function submitOpen() {
     });
     ElMessage.success('已开放');
     openDlg.value = false;
-    await loadWeek();
+    await loadBoard();
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '开放失败');
   } finally {
@@ -323,7 +413,7 @@ async function removeOpen(o: any) {
   try {
     await officeVisitsApi.deleteOpen(o.id);
     ElMessage.success('已删除');
-    await loadWeek();
+    await loadBoard();
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '删除失败');
   }
@@ -355,7 +445,7 @@ async function submitVisit() {
     });
     ElMessage.success('已登记到岗');
     visitDlg.value = false;
-    await loadWeek();
+    await loadBoard();
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '登记失败');
   } finally {
@@ -372,13 +462,13 @@ async function cancelVisit(v: any) {
   try {
     await officeVisitsApi.cancel(v.id);
     ElMessage.success('已取消');
-    await loadWeek();
+    await loadBoard();
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '取消失败');
   }
 }
 
-onMounted(loadWeek);
+onMounted(loadBoard);
 </script>
 
 <style scoped>
@@ -394,7 +484,7 @@ onMounted(loadWeek);
   margin-top: 4px;
   font-size: 13px;
   line-height: 1.5;
-  max-width: 640px;
+  max-width: 720px;
 }
 .empty-banner {
   margin: 8px 0 12px;
@@ -418,9 +508,39 @@ onMounted(loadWeek);
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin: 4px 0 14px;
+  margin: 4px 0 10px;
   font-size: 13px;
   color: #606266;
+}
+.legend {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.leg::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.leg.present::before {
+  background: #67c23a;
+}
+.leg.absent::before {
+  background: #e6a23c;
+}
+.leg.planned::before {
+  background: #409eff;
+}
+.present-txt {
+  color: #67c23a;
+}
+.absent-txt {
+  color: #e6a23c;
 }
 .history-bar {
   display: flex;
@@ -431,7 +551,7 @@ onMounted(loadWeek);
 }
 .days {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 12px;
 }
 .day-card {
@@ -462,6 +582,11 @@ onMounted(loadWeek);
 .sec {
   margin-top: 8px;
 }
+.book-sec {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
 .sec-title {
   font-size: 12px;
   color: #909399;
@@ -471,6 +596,39 @@ onMounted(loadWeek);
   font-size: 13px;
   color: #c0c4cc;
   padding: 4px 0;
+}
+.people-full {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.person-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: #ecf5ff;
+}
+.person-chip.present {
+  background: #f0f9eb;
+  color: #529b2e;
+}
+.person-chip.absent {
+  background: #fdf6ec;
+  color: #b88230;
+}
+.person-chip.planned {
+  background: #ecf5ff;
+  color: #337ecc;
+}
+.person-chip .ranges {
+  font-weight: 500;
+}
+.person-chip .dept {
+  margin-left: auto;
 }
 .chips {
   display: flex;
@@ -517,8 +675,14 @@ onMounted(loadWeek);
 .full {
   width: 100%;
 }
+.mt {
+  margin-top: 8px;
+}
 .muted {
   color: #909399;
+}
+.today-panel {
+  min-height: 80px;
 }
 @media (max-width: 767.98px) {
   .page-head {
@@ -543,6 +707,9 @@ onMounted(loadWeek);
   }
   .row2 {
     grid-template-columns: 1fr;
+  }
+  .person-chip .dept {
+    margin-left: 0;
   }
 }
 </style>

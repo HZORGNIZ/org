@@ -1499,9 +1499,11 @@ export const aiScoresApi = {
   departmentFeed: (id: string) => api.get<any>(`/ai-scores/departments/${id}/feed`),
 };
 
-// ---------- 到岗预约（近 7 天开放可来 + 成员登记；历史可查） ----------
+// ---------- 到岗预约（实践计划看板 + 开放可来预约；更多记录可查） ----------
 export const officeVisitsApi = {
   week: (from?: string) => api.get<any>('/office-visits/week', from ? { from } : undefined),
+  board: () => api.get<any>('/office-visits/board'),
+  todayPlanned: () => api.get<any>('/office-visits/today-planned'),
   history: (days?: number) => api.get<any>('/office-visits/history', days ? { days } : undefined),
   createOpen: (data: { date: string; startMin: number | string; endMin: number | string; note?: string }) =>
     api.post<any>('/office-visits/opens', data),

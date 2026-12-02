@@ -598,7 +598,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import dayjs from 'dayjs';
-import { agentApi, announcementsApi, departmentsApi, intakeApi, projectsApi, reportsApi, tasksApi, meetingsApi, pbcApi, feedbackApi } from '../api';
+import { agentApi, announcementsApi, departmentsApi, intakeApi, projectsApi, reportsApi, tasksApi, meetingsApi, pbcApi, feedbackApi, officeVisitsApi } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { TASK_PRIORITY, TASK_STATUS, fmt, isUpdateToday, timeAgo, updateDate } from '../utils/format';
 import { isTouchDevice, useUpdateMerge } from '../utils/useUpdateMerge';
@@ -1476,6 +1476,7 @@ const hoursWeek = ref<{ rows: any[]; label?: string }>({ rows: [] });
 const hoursMonth = ref<{ rows: any[]; label?: string }>({ rows: [] });
 const reportWeek = ref<{ rows: any[]; label?: string }>({ rows: [] });
 const reportMonth = ref<{ month?: string; label?: string; rows: any[] }>({ rows: [] });
+const todayPlanned = ref<{ date?: string; label?: string; count?: number; people: any[] }>({ people: [] });
 
 function pbcMonthLabel(m: string | null): string {
   if (!m) return '';
@@ -1496,26 +1497,45 @@ const hoursRowsOf = (src: { rows?: any[] }) =>
 /** 日报篇数榜行（周/月共用；已发布日报一篇算 1 篇） */
 const countRowsOf = (src: { rows?: any[] }) =>
   (src.rows || []).map((e: any) => ({ rank: e.rank, name: e.name, sub: e.departmentName || '', value: `${e.count} 篇` }));
-// 轮播卡四页：工时（本周/本月）+ 日报数（本周/本月），自动切换、悬浮暂停、均支持展开
+const todayPlannedRows = computed(() =>
+  (todayPlanned.value.people || []).map((p: any, i: number) => ({
+    rank: i + 1,
+    name: p.name,
+    sub: p.departmentName || '',
+    value: p.rangeText || (p.ranges || []).join('、') || '—',
+  })),
+);
+// 轮播：今日计划到岗 + 工时/日报榜，自动切换、悬浮暂停
 const rankTabs = computed(() => [
+  {
+    key: 'today-office',
+    label: '今日到岗',
+    subtitle: todayPlanned.value.label
+      ? `${todayPlanned.value.label} · 实践计划 ${todayPlanned.value.count ?? 0} 人`
+      : '实践学习计划',
+    rows: todayPlannedRows.value,
+    emptyText: '今日实践计划暂无到岗人员',
+  },
   { key: 'hours-week', label: '本周工时', subtitle: hoursWeek.value.label || '', rows: hoursRowsOf(hoursWeek.value), emptyText: '本周还没有人填报工时' },
   { key: 'hours-month', label: '本月工时', subtitle: hoursMonth.value.label || '', rows: hoursRowsOf(hoursMonth.value), emptyText: '本月还没有人填报工时' },
   { key: 'reports-week', label: '本周日报', subtitle: reportWeek.value.label || '', rows: countRowsOf(reportWeek.value), emptyText: '本周还没有人提交日报' },
   { key: 'reports-month', label: '本月日报', subtitle: reportMonth.value.label || '', rows: countRowsOf(reportMonth.value), emptyText: '本月还没有人提交日报' },
 ]);
 async function loadRanks() {
-  const [pbc, hWeek, hMonth, rWeek, rMonth] = await Promise.all([
+  const [pbc, hWeek, hMonth, rWeek, rMonth, planned] = await Promise.all([
     pbcApi.latestRanking().catch(() => ({ month: null, overall: [] })),
     reportsApi.hoursRanking({ scope: 'week', all: true }).catch(() => ({ rows: [] })),
     reportsApi.hoursRanking({ scope: 'month', all: true }).catch(() => ({ rows: [] })),
     reportsApi.reportCountRanking({ scope: 'week', all: true }).catch(() => ({ rows: [] })),
     reportsApi.reportCountRanking({ scope: 'month', all: true }).catch(() => ({ rows: [] })),
+    officeVisitsApi.todayPlanned().catch(() => ({ people: [] })),
   ]);
   pbcLatest.value = pbc as any;
   hoursWeek.value = hWeek as any;
   hoursMonth.value = hMonth as any;
   reportWeek.value = rWeek as any;
   reportMonth.value = rMonth as any;
+  todayPlanned.value = planned as any;
 }
 
 onMounted(() => {
