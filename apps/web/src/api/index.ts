@@ -1391,14 +1391,43 @@ export const aiMgmtApi = {
     projectId?: string | null;
     focus?: 'plan' | 'self' | 'both';
   }) => api.post<any>('/ai-mgmt/pbc/ai-summary', data),
+  pbcRemindDraft: (data: {
+    month?: string;
+    kind?: 'plan' | 'self';
+    userIds?: string[];
+    departmentId?: string | null;
+    projectId?: string | null;
+    departmentIds?: string[];
+    projectIds?: string[];
+    conversationIds?: string[];
+    autoMissing?: boolean;
+    template?: string | null;
+  }) => api.post<any>('/ai-mgmt/pbc/remind/draft', data),
   pbcRemind: (data: {
     month?: string;
     kind?: 'plan' | 'self';
     userIds?: string[];
     departmentId?: string | null;
     projectId?: string | null;
+    departmentIds?: string[];
+    projectIds?: string[];
+    conversationIds?: string[];
     autoMissing?: boolean;
+    content?: string | null;
+    channel?: 'group' | 'dm' | 'both';
   }) => api.post<any>('/ai-mgmt/pbc/remind', data),
+  pbcChase: (kind: 'plan' | 'self') => api.get<any>(`/ai-mgmt/pbc/chase/${kind}`),
+  pbcChaseSave: (
+    kind: 'plan' | 'self',
+    data: {
+      enabled?: boolean;
+      time?: string;
+      conversationIds?: string[];
+      departmentIds?: string[];
+      projectIds?: string[];
+      template?: string | null;
+    },
+  ) => api.post<any>(`/ai-mgmt/pbc/chase/${kind}`, data),
   /** AI PBC 审核（即时一键 + 定时设置） */
   pbcAutoReview: () => api.get<any>('/ai-mgmt/pbc/auto-review'),
   pbcAutoReviewSave: (data: { enabled?: boolean; delayMinutes?: number; autoDecompose?: boolean }) =>
@@ -1470,9 +1499,10 @@ export const aiScoresApi = {
   departmentFeed: (id: string) => api.get<any>(`/ai-scores/departments/${id}/feed`),
 };
 
-// ---------- 到岗预约（近 7 天开放可来 + 成员登记） ----------
+// ---------- 到岗预约（近 7 天开放可来 + 成员登记；历史可查） ----------
 export const officeVisitsApi = {
   week: (from?: string) => api.get<any>('/office-visits/week', from ? { from } : undefined),
+  history: (days?: number) => api.get<any>('/office-visits/history', days ? { days } : undefined),
   createOpen: (data: { date: string; startMin: number | string; endMin: number | string; note?: string }) =>
     api.post<any>('/office-visits/opens', data),
   deleteOpen: (id: string) => api.del(`/office-visits/opens/${id}`),

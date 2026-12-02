@@ -109,7 +109,7 @@
       <el-tab-pane v-if="auth.isAdmin || auth.isDeptLeader" label="关联群配置" name="groups">
         <div v-loading="cfgLoading" class="grp-wrap">
           <div class="muted grp-tip">
-            这里配置各层级会议的「默认关联群」预填值；可选群列表统一来自「AI 管理 → AI 提醒群」，发起时可多选改选。公司会由管理员配置，部门会由部门负责人配置本部门。
+            这里配置公司会默认关联群；部门群已迁至「AI管理工作台 → AI 提醒群 → AI部门群」。可选群列表仍统一来自 AI 提醒群，发起时可多选改选。
           </div>
 
           <!-- 公司负责人会（仅管理员） -->
@@ -133,22 +133,19 @@
             </div>
           </div>
 
-          <!-- 部门会议 -->
+          <!-- 部门会议：配置已迁到 AI 提醒群 → AI部门群 -->
           <div class="page-card grp-card">
             <div class="grp-h">部门会议 · 各部门默认关联群</div>
-            <div v-if="!groupCfg.departments.length" class="muted grp-empty">没有可配置的部门（仅显示你是部门负责人的部门）。</div>
-            <div v-for="d in groupCfg.departments" :key="d.id" class="grp-row">
-              <span class="grp-dept">{{ d.name }}</span>
-              <template v-if="d.conversationId">
-                <span class="grp-bound">已关联：<b>{{ d.groupName || d.conversationId }}</b></span>
-                <el-link type="danger" class="grp-unlink" @click="clearDeptGroup(d)">取消</el-link>
-              </template>
-              <div v-else class="group-resolve grp-inline">
-                <el-input v-model="d.input" placeholder="填写部门钉钉群名称" clearable :disabled="!!d.saving">
-                  <template #append>
-                    <el-button :loading="d.saving" :disabled="!(d.input || '').trim()" @click="verifyDeptGroup(d)">验证并关联</el-button>
-                  </template>
-                </el-input>
+            <div class="muted grp-tip">
+              部门钉钉群已统一到
+              <router-link to="/ai-mgmt">AI管理工作台 → AI 提醒群 → AI部门群</router-link>
+              （一级/二级部门均可绑定）。发起部门会议时仍会自动预填已绑定的群。
+            </div>
+            <div v-if="groupCfg.departments?.length" class="grp-readonly">
+              <div v-for="d in groupCfg.departments" :key="d.id" class="grp-row">
+                <span class="grp-dept">{{ d.level === 2 ? '　' : '' }}{{ d.name }}</span>
+                <span v-if="d.conversationId" class="grp-bound">已关联：<b>{{ d.groupName || d.conversationId }}</b></span>
+                <span v-else class="muted">未绑定</span>
               </div>
             </div>
           </div>

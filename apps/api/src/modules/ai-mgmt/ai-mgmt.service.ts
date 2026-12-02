@@ -12,6 +12,7 @@ import { ReportReminderService } from '../integrations/report-reminder.service';
 import { TaskReminderQueue } from '../integrations/task-reminder.queue';
 import { TaskReminderService } from '../integrations/task-reminder.service';
 import { WorkRankService } from '../integrations/work-rank.service';
+import { AiPbcAdminService } from './ai-pbc-admin.service';
 
 const DIGEST_ENABLED_KEY = 'digest.enabled';
 const REPORT_REMINDER_KEY = 'reportReminder.settings';
@@ -29,6 +30,9 @@ export type AiJobPatch = {
   windowFrom?: string;
   windowTo?: string;
   groupIds?: string[];
+  departmentIds?: string[];
+  projectIds?: string[];
+  template?: string | null;
 };
 
 /**
@@ -51,6 +55,7 @@ export class AiMgmtService {
     private reportReminder: ReportReminderService,
     private reportReminderQueue: ReportReminderQueue,
     private fetch: DingtalkFetchService,
+    private pbcAdmin: AiPbcAdminService,
   ) {}
 
   private assertTime(t?: string, label = '时间') {
@@ -96,7 +101,8 @@ export class AiMgmtService {
   }
 
   async listJobs() {
-    const [digestSch, digestEn, aiLog, rank, summary, reportCfg, taskCfg, proj] = await Promise.all([
+    const [digestSch, digestEn, aiLog, rank, summary, reportCfg, taskCfg, proj, chasePlan, chaseSelf] =
+      await Promise.all([
       this.digestQueue.getSchedule(),
       this.loadJsonSetting<{ enabled?: boolean }>(DIGEST_ENABLED_KEY),
       this.aiLogQueue.getSettings(),
@@ -105,6 +111,8 @@ export class AiMgmtService {
       this.loadJsonSetting<{ enabled?: boolean; windowFrom?: string; windowTo?: string }>(REPORT_REMINDER_KEY),
       this.loadJsonSetting<{ enabled?: boolean; windowFrom?: string; windowTo?: string }>(TASK_REMINDER_KEY),
       this.projectDigestSummary(),
+      this.pbcAdmin.getChaseSettings('plan'),
+      this.pbcAdmin.getChaseSettings('self'),
     ]);
 
     const reportEnabled =
@@ -225,6 +233,40 @@ export class AiMgmtService {
           meta: proj,
           source: 'project',
         },
+        {
+          id: 'pbc_chase_plan',
+          name: 'PBC 催填写（发群）',
+          description: '按所选部门群/项目群/提醒群，定时发送未填写名单（文案可在 AI管理PBC 定制）',
+          editable: true,
+          canRun: true,
+          freq: 'daily' as JobFreq,
+          enabled: chasePlan.enabled,
+          time: chasePlan.time,
+          next: chasePlan.next,
+          target: '部门/项目/提醒群',
+          groupIds: chasePlan.conversationIds,
+          departmentIds: chasePlan.departmentIds,
+          projectIds: chasePlan.projectIds,
+          template: chasePlan.template,
+          source: chasePlan.source,
+        },
+        {
+          id: 'pbc_chase_self',
+          name: 'PBC 催自评（发群）',
+          description: '按所选部门群/项目群/提醒群，定时发送未自评名单（文案可在 AI管理PBC 定制）',
+          editable: true,
+          canRun: true,
+          freq: 'daily' as JobFreq,
+          enabled: chaseSelf.enabled,
+          time: chaseSelf.time,
+          next: chaseSelf.next,
+          target: '部门/项目/提醒群',
+          groupIds: chaseSelf.conversationIds,
+          departmentIds: chaseSelf.departmentIds,
+          projectIds: chaseSelf.projectIds,
+          template: chaseSelf.template,
+          source: chaseSelf.source,
+        },
       ],
       presets: [
         { label: '每天 09:00', freq: 'daily', time: '09:00' },
@@ -296,6 +338,19 @@ export class AiMgmtService {
       }
       case 'project_digest':
         throw new BadRequestException('项目群进展总结请在各项目设置中修改');
+      case 'pbc_chase_plan':
+      case 'pbc_chase_self': {
+        const kind = id === 'pbc_chase_self' ? 'self' : 'plan';
+        await this.pbcAdmin.saveChaseSettings(kind, {
+          enabled: typeof patch.enabled === 'boolean' ? patch.enabled : undefined,
+          time: patch.time,
+          conversationIds: Array.isArray(patch.groupIds) ? patch.groupIds : undefined,
+          departmentIds: Array.isArray(patch.departmentIds) ? patch.departmentIds : undefined,
+          projectIds: Array.isArray(patch.projectIds) ? patch.projectIds : undefined,
+          template: patch.template === undefined ? undefined : patch.template,
+        });
+        break;
+      }
       default:
         throw new NotFoundException('未知定时任务');
     }
@@ -316,6 +371,10 @@ export class AiMgmtService {
         return this.reportReminder.run({ force: true });
       case 'task_reminder':
         return this.taskReminder.run({ force: true });
+      case 'pbc_chase_plan':
+        return this.pbcAdmin.runScheduledChase('plan', { manual: true });
+      case 'pbc_chase_self':
+        return this.pbcAdmin.runScheduledChase('self', { manual: true });
       default:
         throw new BadRequestException('该任务不支持立即执行');
     }
@@ -414,6 +473,7 @@ export class AiMgmtService {
       const cid = d.meetingGroupConversationId!;
       const row = ensure(cid, d.meetingGroupName || d.name, 'department');
       row.departmentNames.push(d.name);
+      if (!row.usedBy.includes('AI部门群')) row.usedBy.push('AI部门群');
       if (!row.usedBy.includes('部门会议')) row.usedBy.push('部门会议');
       if (row.source === 'inbox') row.source = 'department';
     }

@@ -17,6 +17,12 @@ export class OfficeVisitController {
     return this.office.week(me, from);
   }
 
+  /** 历史记录（今天之前，默认 30 天） */
+  @Get('history')
+  history(@CurrentUser() me: CurrentUserPayload, @Query('days') days?: string) {
+    return this.office.history(me, days);
+  }
+
   /** 管理员/部门负责人开放可来时段（成员只读窗、在窗内预约） */
   @Post('opens')
   @Roles(Role.DEPT_LEADER)

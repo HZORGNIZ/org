@@ -1724,12 +1724,27 @@ export class MeetingService {
     const depts = await this.prisma.department.findMany({
       where: isAdmin ? {} : ledDeptWhere(me.id),
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      select: { id: true, name: true, meetingGroupConversationId: true, meetingGroupName: true },
+      select: {
+        id: true,
+        name: true,
+        parentId: true,
+        meetingGroupConversationId: true,
+        meetingGroupName: true,
+      },
     });
+    const nameById = new Map(depts.map((d) => [d.id, d.name]));
     return {
       canManageCompany: isAdmin,
       company: company ? { conversationId: company.conversationId, name: company.name } : { conversationId: null, name: null },
-      departments: depts.map((d) => ({ id: d.id, name: d.name, conversationId: d.meetingGroupConversationId, groupName: d.meetingGroupName })),
+      departments: depts.map((d) => ({
+        id: d.id,
+        name: d.name,
+        parentId: d.parentId,
+        parentName: d.parentId ? nameById.get(d.parentId) || null : null,
+        level: d.parentId ? 2 : 1,
+        conversationId: d.meetingGroupConversationId,
+        groupName: d.meetingGroupName,
+      })),
     };
   }
 

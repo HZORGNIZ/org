@@ -166,6 +166,130 @@ export class OfficeVisitService {
     };
   }
 
+  /**
+   * 历史记录：今天之前的开放时段 + 到岗登记（含已取消）
+   * - 默认回溯 30 天，最多 90 天；按日倒序
+   */
+  async history(me: CurrentUserPayload, daysRaw?: string | number) {
+    const today = this.bjDayStart();
+    let days = Number(daysRaw);
+    if (!Number.isFinite(days) || days <= 0) days = 30;
+    days = Math.min(90, Math.max(1, Math.round(days)));
+
+    const end = today; // 不含今天
+    const start = new Date(today.getTime() - days * 86400000);
+    const [opens, visits] = await Promise.all([
+      this.prisma.officeOpenSlot.findMany({
+        where: { date: { gte: start, lt: end } },
+        orderBy: [{ date: 'desc' }, { startMin: 'asc' }],
+        include: { createdBy: { select: { id: true, name: true } } },
+      }),
+      this.prisma.officeVisit.findMany({
+        where: { date: { gte: start, lt: end } },
+        orderBy: [{ date: 'desc' }, { startMin: 'asc' }],
+        include: {
+          user: { select: { id: true, name: true, department: { select: { name: true } } } },
+        },
+      }),
+    ]);
+
+    const dayMap = new Map<
+      string,
+      {
+        date: string;
+        weekday: string;
+        label: string;
+        opens: Array<{
+          id: string;
+          date: string;
+          startMin: number;
+          endMin: number;
+          range: string;
+          note: string | null;
+          createdByName: string;
+        }>;
+        visits: Array<{
+          id: string;
+          userId: string;
+          userName: string;
+          departmentName: string;
+          date: string;
+          startMin: number;
+          endMin: number;
+          range: string;
+          note: string | null;
+          mine: boolean;
+          status: string;
+          openSlotId: string | null;
+        }>;
+        visitCount: number;
+      }
+    >();
+
+    for (let i = 0; i < days; i++) {
+      const day = new Date(today.getTime() - (i + 1) * 86400000);
+      const meta = this.dayMeta(day);
+      dayMap.set(meta.date, {
+        ...meta,
+        opens: [],
+        visits: [],
+        visitCount: 0,
+      });
+    }
+
+    for (const o of opens) {
+      const meta = this.dayMeta(o.date);
+      const bucket = dayMap.get(meta.date);
+      if (!bucket) continue;
+      bucket.opens.push({
+        id: o.id,
+        date: meta.date,
+        startMin: o.startMin,
+        endMin: o.endMin,
+        range: `${this.minLabel(o.startMin)}-${this.minLabel(o.endMin)}`,
+        note: o.note,
+        createdByName: o.createdBy?.name ?? '',
+      });
+    }
+    for (const v of visits) {
+      const meta = this.dayMeta(v.date);
+      const bucket = dayMap.get(meta.date);
+      if (!bucket) continue;
+      bucket.visits.push({
+        id: v.id,
+        userId: v.userId,
+        userName: v.user?.name ?? '',
+        departmentName: v.user?.department?.name ?? '',
+        date: meta.date,
+        startMin: v.startMin,
+        endMin: v.endMin,
+        range: `${this.minLabel(v.startMin)}-${this.minLabel(v.endMin)}`,
+        note: v.note,
+        mine: v.userId === me.id,
+        status: v.status,
+        openSlotId: v.openSlotId,
+      });
+      if (v.status === 'CONFIRMED') bucket.visitCount += 1;
+    }
+
+    const allDays = [...dayMap.values()].filter((d) => d.opens.length || d.visits.length);
+    const confirmed = visits.filter((v) => v.status === 'CONFIRMED');
+    return {
+      from: fmtBeijingDate(start),
+      to: fmtBeijingDate(new Date(end.getTime() - 86400000)),
+      today: fmtBeijingDate(today),
+      canManage: this.canManageOpens(me),
+      days: allDays,
+      summary: {
+        openCount: opens.length,
+        visitCount: confirmed.length,
+        cancelledCount: visits.filter((v) => v.status === 'CANCELLED').length,
+        myVisitCount: confirmed.filter((v) => v.userId === me.id).length,
+        rangeDays: days,
+      },
+    };
+  }
+
   /** 管理员/部门负责人放出可来时段（全员可在窗内预约） */
   async createOpen(
     me: CurrentUserPayload,

@@ -1,9 +1,8 @@
 <template>
   <div class="pbc-admin">
     <div class="muted tip">
-      按月底查看 PBC <strong>填写完成</strong>与<strong>自评完成</strong>情况；支持按部门 / 项目 / 全部筛选。
-      可一键生成 AI 总结（已填人员 + 文案摘要），并对未填 / 未自评成员钉钉催办。
-      计划审批的「一键 AI代审 / 定时代审」请到旁边 Tab「AI审核PBC」。
+      按月底查看 PBC <strong>填写</strong>与<strong>自评</strong>情况。催办默认发到部门群 / 项目群 / AI 提醒群（可改文案）；
+      也可在「AI定时管理」开启定时催填写、催自评。计划审批请到「AI审核PBC」。
     </div>
 
     <el-form :inline="true" class="filters" @submit.prevent>
@@ -18,11 +17,11 @@
         </el-radio-group>
       </el-form-item>
       <el-form-item v-if="scope === 'department'" label="部门">
-        <el-select v-model="departmentId" filterable clearable placeholder="选择部门" style="width: 200px">
+        <el-select v-model="departmentId" filterable clearable placeholder="选择部门" style="width: 220px">
           <el-option
             v-for="d in options.departments"
             :key="d.id"
-            :label="`${d.name}（${d.memberCount}）`"
+            :label="deptLabel(d)"
             :value="d.id"
           />
         </el-select>
@@ -48,12 +47,11 @@
 
     <div class="actions">
       <el-button type="primary" :loading="summarizing" @click="runAiSummary">生成 AI 总结</el-button>
-      <el-button type="warning" :loading="reminding === 'plan'" @click="remind('plan', true)">一键催填写</el-button>
-      <el-button type="warning" plain :loading="reminding === 'self'" @click="remind('self', true)">一键催自评</el-button>
+      <el-button type="warning" @click="openRemind('plan')">催填写（发群）</el-button>
+      <el-button type="warning" plain @click="openRemind('self')">催自评（发群）</el-button>
       <el-button
         :disabled="!selectedIds.length"
-        :loading="!!reminding"
-        @click="remind(viewMode === 'self' ? 'self' : 'plan', false)"
+        @click="openRemind(viewMode === 'self' || viewMode === 'missing-self' ? 'self' : 'plan', false)"
       >催所选（{{ selectedIds.length }}）</el-button>
     </div>
 
@@ -109,20 +107,123 @@
         </div>
       </template>
       <pre class="md">{{ aiResult.summaryMd }}</pre>
-      <div class="push-box">
-        <div class="muted">催办推送文案（可按部门/项目范围推给未填人员，复制后也可发群）：</div>
-        <el-input :model-value="aiResult.remindTextPlan" type="textarea" :rows="3" readonly class="mt" />
-        <el-button class="mt" size="small" @click="copyText(aiResult.remindTextPlan)">复制催填写文案</el-button>
-        <el-input :model-value="aiResult.remindTextSelf" type="textarea" :rows="3" readonly class="mt" />
-        <el-button class="mt" size="small" @click="copyText(aiResult.remindTextSelf)">复制催自评文案</el-button>
-      </div>
     </el-card>
+
+    <!-- 催办对话框：选群 + 可改模板 + 可选定时 -->
+    <el-dialog
+      v-model="remindVisible"
+      :title="remindKind === 'plan' ? '催填写（发群）' : '催自评（发群）'"
+      width="min(96vw, 640px)"
+      destroy-on-close
+    >
+      <el-form label-position="top">
+        <el-form-item label="发送到部门（自动取其 AI部门群）">
+          <el-select
+            v-model="remindForm.departmentIds"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            class="full"
+            placeholder="可多选一级/二级部门"
+          >
+            <el-option
+              v-for="d in options.departments"
+              :key="d.id"
+              :label="deptLabel(d)"
+              :value="d.id"
+              :disabled="!d.conversationId"
+            >
+              <span>{{ deptLabel(d) }}</span>
+              <span class="muted opt-right">{{ d.conversationId ? d.groupName || '已绑群' : '未绑群' }}</span>
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="发送到项目（取其项目绑定群）">
+          <el-select
+            v-model="remindForm.projectIds"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            class="full"
+            placeholder="可多选项目"
+          >
+            <el-option
+              v-for="p in options.projects"
+              :key="p.id"
+              :label="p.name"
+              :value="p.id"
+              :disabled="!p.conversationId"
+            >
+              <span>{{ p.name }}</span>
+              <span class="muted opt-right">{{ p.conversationId ? p.groupName || '已绑群' : '未绑群' }}</span>
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="或直接选 AI 提醒群">
+          <el-select
+            v-model="remindForm.conversationIds"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            class="full"
+            placeholder="选择提醒群"
+            :loading="loadingGroups"
+            @visible-change="(o: boolean) => o && loadGroups()"
+          >
+            <el-option
+              v-for="g in groups"
+              :key="g.conversationId"
+              :label="g.alias ? `${g.alias}（${g.displayName}）` : g.displayName"
+              :value="g.conversationId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="发送方式">
+          <el-radio-group v-model="remindForm.channel">
+            <el-radio-button value="group">只发群</el-radio-button>
+            <el-radio-button value="dm">只私聊</el-radio-button>
+            <el-radio-button value="both">群 + 私聊</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="催办文案（可改；点「生成草稿」先出一版）">
+          <el-input v-model="remindForm.content" type="textarea" :rows="7" placeholder="点击下方生成草稿" />
+          <div class="draft-acts">
+            <el-button size="small" :loading="drafting" @click="genDraft">生成草稿</el-button>
+            <span class="muted">可用占位：&#123;&#123;month&#125;&#125; &#123;&#123;scope&#125;&#125; &#123;&#123;names&#125;&#125; &#123;&#123;filled&#125;&#125;</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="定时催办（可选）">
+          <div class="sched">
+            <el-switch v-model="remindForm.scheduleEnabled" />
+            <span class="muted">每天</span>
+            <el-time-select
+              v-model="remindForm.scheduleTime"
+              start="08:00"
+              step="00:30"
+              end="21:00"
+              size="small"
+              style="width: 110px"
+            />
+            <el-button size="small" :loading="savingSchedule" @click="saveSchedule">保存定时</el-button>
+            <span v-if="chaseNext" class="muted">下次：{{ chaseNext }}</span>
+          </div>
+          <div class="muted sched-tip">开启后按上方所选部门/项目/群，每天自动发当前未完成名单（模板用当前文案，空则系统生成）。</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="remindVisible = false">取消</el-button>
+        <el-button type="primary" :loading="reminding" @click="submitRemind">立即发送</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import { aiMgmtApi } from '../api';
 
 function thisMonth() {
@@ -138,14 +239,32 @@ const projectId = ref('');
 const viewMode = ref<'plan' | 'self' | 'missing-plan' | 'missing-self'>('plan');
 const loading = ref(false);
 const summarizing = ref(false);
-const reminding = ref('');
+const reminding = ref(false);
+const drafting = ref(false);
+const savingSchedule = ref(false);
+const loadingGroups = ref(false);
 const options = ref<{ departments: any[]; projects: any[] }>({ departments: [], projects: [] });
+const groups = ref<any[]>([]);
 const rows = ref<any[]>([]);
 const summary = ref<any>(null);
 const missingPlanUsers = ref<any[]>([]);
 const missingSelfUsers = ref<any[]>([]);
 const selectedIds = ref<string[]>([]);
 const aiResult = ref<any>(null);
+
+const remindVisible = ref(false);
+const remindKind = ref<'plan' | 'self'>('plan');
+const remindAutoMissing = ref(true);
+const chaseNext = ref<string | null>(null);
+const remindForm = reactive({
+  departmentIds: [] as string[],
+  projectIds: [] as string[],
+  conversationIds: [] as string[],
+  channel: 'group' as 'group' | 'dm' | 'both',
+  content: '',
+  scheduleEnabled: false,
+  scheduleTime: '10:00',
+});
 
 const tableRows = computed(() => {
   if (viewMode.value === 'missing-plan') {
@@ -158,6 +277,12 @@ const tableRows = computed(() => {
   }
   return rows.value;
 });
+
+function deptLabel(d: any) {
+  const prefix = d.level === 2 ? '　' : '';
+  const tag = d.level === 2 ? '二级' : '一级';
+  return `${prefix}${d.name}（${tag}·${d.memberCount ?? 0}）`;
+}
 
 function onScopeChange() {
   departmentId.value = '';
@@ -190,6 +315,18 @@ async function loadOptions() {
     if (r?.month) month.value = r.month;
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '选项加载失败');
+  }
+}
+
+async function loadGroups() {
+  loadingGroups.value = true;
+  try {
+    const r = await aiMgmtApi.groups();
+    groups.value = r?.groups || [];
+  } catch {
+    /* ignore */
+  } finally {
+    loadingGroups.value = false;
   }
 }
 
@@ -237,32 +374,122 @@ async function runAiSummary() {
   }
 }
 
-async function remind(kind: 'plan' | 'self', autoMissing: boolean) {
-  const label = kind === 'plan' ? '催填写' : '催自评';
+async function openRemind(kind: 'plan' | 'self', autoMissing = true) {
+  remindKind.value = kind;
+  remindAutoMissing.value = autoMissing;
+  remindForm.channel = 'group';
+  remindForm.content = '';
+  remindForm.departmentIds = scope.value === 'department' && departmentId.value ? [departmentId.value] : [];
+  remindForm.projectIds = scope.value === 'project' && projectId.value ? [projectId.value] : [];
+  remindForm.conversationIds = [];
+  remindVisible.value = true;
+  await Promise.all([loadGroups(), loadChase()]);
+  await genDraft();
+}
+
+async function loadChase() {
   try {
-    await ElMessageBox.confirm(
-      autoMissing
-        ? `将按当前筛选范围，钉钉私聊${label}所有未完成成员，确定？`
-        : `将钉钉私聊${label}所选 ${selectedIds.value.length} 人，确定？`,
-      label,
-      { type: 'warning' },
-    );
+    const r = await aiMgmtApi.pbcChase(remindKind.value);
+    remindForm.scheduleEnabled = !!r?.enabled;
+    remindForm.scheduleTime = r?.time || '10:00';
+    chaseNext.value = r?.next || null;
+    if (r?.departmentIds?.length && !remindForm.departmentIds.length) {
+      remindForm.departmentIds = [...r.departmentIds];
+    }
+    if (r?.projectIds?.length && !remindForm.projectIds.length) {
+      remindForm.projectIds = [...r.projectIds];
+    }
+    if (r?.conversationIds?.length && !remindForm.conversationIds.length) {
+      remindForm.conversationIds = [...r.conversationIds];
+    }
+    if (r?.template && !remindForm.content) remindForm.content = r.template;
   } catch {
+    /* ignore */
+  }
+}
+
+async function genDraft() {
+  drafting.value = true;
+  try {
+    const r = await aiMgmtApi.pbcRemindDraft({
+      month: month.value,
+      kind: remindKind.value,
+      departmentIds: remindForm.departmentIds,
+      projectIds: remindForm.projectIds,
+      conversationIds: remindForm.conversationIds,
+      autoMissing: remindAutoMissing.value,
+      userIds: remindAutoMissing.value ? undefined : selectedIds.value,
+      departmentId: filterPayload().departmentId,
+      projectId: filterPayload().projectId,
+    });
+    remindForm.content = r?.content || '';
+    if (r?.unboundDepts?.length || r?.unboundProjects?.length) {
+      ElMessage.warning(
+        `未绑群：部门 ${r.unboundDepts?.join('、') || '无'}；项目 ${r.unboundProjects?.join('、') || '无'}（可到 AI部门群 / 项目设置绑定）`,
+      );
+    } else if (!(r?.stats?.missing > 0)) {
+      ElMessage.info('当前范围无需催办');
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '生成草稿失败');
+  } finally {
+    drafting.value = false;
+  }
+}
+
+async function saveSchedule() {
+  savingSchedule.value = true;
+  try {
+    const r = await aiMgmtApi.pbcChaseSave(remindKind.value, {
+      enabled: remindForm.scheduleEnabled,
+      time: remindForm.scheduleTime,
+      departmentIds: remindForm.departmentIds,
+      projectIds: remindForm.projectIds,
+      conversationIds: remindForm.conversationIds,
+      template: remindForm.content || null,
+    });
+    chaseNext.value = r?.next || null;
+    ElMessage.success(remindForm.scheduleEnabled ? '已开启定时催办' : '已关闭定时催办');
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '保存定时失败');
+  } finally {
+    savingSchedule.value = false;
+  }
+}
+
+async function submitRemind() {
+  if (!remindForm.content.trim()) {
+    ElMessage.warning('请先生成或填写催办文案');
     return;
   }
-  reminding.value = kind;
+  if (
+    remindForm.channel !== 'dm' &&
+    !remindForm.departmentIds.length &&
+    !remindForm.projectIds.length &&
+    !remindForm.conversationIds.length
+  ) {
+    ElMessage.warning('请选择要发送的部门 / 项目 / 提醒群');
+    return;
+  }
+  reminding.value = true;
   try {
     const r = await aiMgmtApi.pbcRemind({
-      ...filterPayload(),
-      kind,
-      autoMissing,
-      userIds: autoMissing ? undefined : selectedIds.value,
+      month: month.value,
+      kind: remindKind.value,
+      departmentIds: remindForm.departmentIds,
+      projectIds: remindForm.projectIds,
+      conversationIds: remindForm.conversationIds,
+      autoMissing: remindAutoMissing.value,
+      userIds: remindAutoMissing.value ? undefined : selectedIds.value,
+      content: remindForm.content,
+      channel: remindForm.channel,
     });
-    ElMessage.success(r?.message || `已发送 ${r?.sent ?? 0}`);
+    ElMessage.success(r?.message || '已发送');
+    remindVisible.value = false;
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '催办失败');
   } finally {
-    reminding.value = '';
+    reminding.value = false;
   }
 }
 
@@ -326,11 +553,29 @@ defineExpose({
   line-height: 1.55;
   margin: 0;
 }
-.push-box {
-  margin-top: 12px;
+.full {
+  width: 100%;
 }
-.mt {
+.draft-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
   margin-top: 8px;
+}
+.sched {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.sched-tip {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.opt-right {
+  float: right;
+  font-size: 12px;
 }
 .muted {
   color: var(--el-text-color-secondary);

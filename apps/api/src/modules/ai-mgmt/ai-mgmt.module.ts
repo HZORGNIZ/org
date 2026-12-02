@@ -13,6 +13,9 @@ import { AiScoreWorker } from './ai-score.worker';
 import { PbcModule } from '../pbc/pbc.module';
 import { AiPbcAdminService } from './ai-pbc-admin.service';
 import { AiTaskDecomposeService } from './ai-task-decompose.service';
+import { PbcChaseBootstrap } from './pbc-chase.bootstrap';
+import { PbcChaseQueue } from './pbc-chase.queue';
+import { PbcChaseWorker } from './pbc-chase.worker';
 
 @Module({
   imports: [IntegrationsModule, AiModule, FilesModule, PbcModule],
@@ -21,12 +24,15 @@ import { AiTaskDecomposeService } from './ai-task-decompose.service';
     AiMgmtService,
     AiTaskDecomposeService,
     AiPbcAdminService,
+    PbcChaseQueue,
+    PbcChaseWorker,
+    PbcChaseBootstrap,
     AiScoreService,
     AiScoreQueue,
     AiScoreWorker,
     AiScoreBootstrap,
     PrismaService,
   ],
-  exports: [AiMgmtService, AiScoreService, AiScoreQueue],
+  exports: [AiMgmtService, AiScoreService, AiScoreQueue, AiPbcAdminService, PbcChaseQueue],
 })
 export class AiMgmtModule {}

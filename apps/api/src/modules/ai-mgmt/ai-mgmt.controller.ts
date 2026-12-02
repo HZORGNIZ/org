@@ -135,6 +135,26 @@ export class AiMgmtController {
     return this.pbcAdmin.aiSummary(me, body || {});
   }
 
+  @Post('pbc/remind/draft')
+  pbcRemindDraft(
+    @CurrentUser() me: CurrentUserPayload,
+    @Body()
+    body: {
+      month?: string;
+      kind?: 'plan' | 'self';
+      userIds?: string[];
+      departmentId?: string | null;
+      projectId?: string | null;
+      departmentIds?: string[];
+      projectIds?: string[];
+      conversationIds?: string[];
+      autoMissing?: boolean;
+      template?: string | null;
+    },
+  ) {
+    return this.pbcAdmin.draftRemind(me, body || {});
+  }
+
   @Post('pbc/remind')
   pbcRemind(
     @CurrentUser() me: CurrentUserPayload,
@@ -145,10 +165,38 @@ export class AiMgmtController {
       userIds?: string[];
       departmentId?: string | null;
       projectId?: string | null;
+      departmentIds?: string[];
+      projectIds?: string[];
+      conversationIds?: string[];
       autoMissing?: boolean;
+      content?: string | null;
+      channel?: 'group' | 'dm' | 'both';
     },
   ) {
     return this.pbcAdmin.remindBatch(me, body || {});
+  }
+
+  @Get('pbc/chase/:kind')
+  pbcChaseGet(@Param('kind') kind: string) {
+    const k = kind === 'self' ? 'self' : 'plan';
+    return this.pbcAdmin.getChaseSettings(k);
+  }
+
+  @Post('pbc/chase/:kind')
+  pbcChaseSave(
+    @Param('kind') kind: string,
+    @Body()
+    body: {
+      enabled?: boolean;
+      time?: string;
+      conversationIds?: string[];
+      departmentIds?: string[];
+      projectIds?: string[];
+      template?: string | null;
+    },
+  ) {
+    const k = kind === 'self' ? 'self' : 'plan';
+    return this.pbcAdmin.saveChaseSettings(k, body || {});
   }
 
   /** AI PBC 自动代审配置 */

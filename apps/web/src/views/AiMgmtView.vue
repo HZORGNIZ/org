@@ -252,7 +252,7 @@
                 <span v-if="job.next" class="muted">下次：{{ job.next }}</span>
               </div>
 
-              <div v-if="job.id === 'work_rank'" class="job-row">
+              <div v-if="job.id === 'work_rank' || job.id === 'pbc_chase_plan' || job.id === 'pbc_chase_self'" class="job-row">
                 <span class="muted">发送群</span>
                 <el-select
                   v-model="draft[job.id].groupIds"
@@ -273,6 +273,39 @@
                 </el-select>
                 <el-button size="small" :loading="savingId === job.id" @click="saveGroups(job)">保存群</el-button>
               </div>
+              <div v-if="job.id === 'pbc_chase_plan' || job.id === 'pbc_chase_self'" class="job-row">
+                <span class="muted">也可勾部门/项目（自动取其绑定群）</span>
+                <el-select
+                  v-model="draft[job.id].departmentIds"
+                  multiple
+                  filterable
+                  collapse-tags
+                  collapse-tags-tooltip
+                  size="small"
+                  placeholder="部门"
+                  class="group-sel"
+                >
+                  <el-option
+                    v-for="d in chaseDeptOptions"
+                    :key="d.id"
+                    :label="d.level === 2 ? `　${d.name}` : d.name"
+                    :value="d.id"
+                  />
+                </el-select>
+                <el-select
+                  v-model="draft[job.id].projectIds"
+                  multiple
+                  filterable
+                  collapse-tags
+                  collapse-tags-tooltip
+                  size="small"
+                  placeholder="项目"
+                  class="group-sel"
+                >
+                  <el-option v-for="p in chaseProjectOptions" :key="p.id" :label="p.name" :value="p.id" />
+                </el-select>
+                <el-button size="small" :loading="savingId === job.id" @click="saveChaseTargets(job)">保存范围</el-button>
+              </div>
 
               <div v-if="job.id === 'project_digest' && job.meta" class="muted job-meta">
                 已开启群发 {{ job.meta.enabledCount }} / 已绑群项目 {{ job.meta.boundCount }}（请到各项目「项目设置」修改）
@@ -286,54 +319,61 @@
       <!-- ========== AI 提醒群 ========== -->
       <el-tab-pane label="AI 提醒群" name="groups">
         <div class="page-card">
-          <div class="grp-toolbar">
-            <div class="muted tip">
-              聚合项目绑定群、部门会议群、公司会议群、工时排名群，以及消息收件箱里已出现过的钉钉群（全量）；可新增纯提醒群并设别名，方便说「推到公司大群」。
-            </div>
-            <el-button type="primary" size="small" @click="openCreateGroup">新增提醒群</el-button>
-          </div>
-          <div class="grp-meta muted">共 {{ groups.length }} 个群</div>
-          <el-table :data="groups" v-loading="loadingGroups" size="small" empty-text="暂无关联群" max-height="70vh">
-            <el-table-column label="别名" width="160">
-              <template #default="{ row }">
-                <el-input
-                  v-if="row.id"
-                  :model-value="row.alias || ''"
-                  size="small"
-                  placeholder="设别名"
-                  @change="(v: string) => saveAlias(row, v)"
-                />
-                <el-input
-                  v-else
-                  size="small"
-                  placeholder="补别名后入库"
-                  @change="(v: string) => upsertAlias(row, v)"
-                />
-              </template>
-            </el-table-column>
-            <el-table-column label="钉钉群名" min-width="160" prop="displayName" />
-            <el-table-column label="来源" width="100">
-              <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
-            </el-table-column>
-            <el-table-column label="关联" min-width="180">
-              <template #default="{ row }">
-                <span class="muted">{{ [...(row.projectNames || []), ...(row.departmentNames || [])].slice(0, 3).join('、') || '—' }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="被引用" width="160">
-              <template #default="{ row }">
-                <el-tag v-for="u in row.usedBy || []" :key="u" size="small" effect="plain" class="used-tag">{{ u }}</el-tag>
-                <span v-if="!(row.usedBy || []).length" class="muted">—</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="90" fixed="right">
-              <template #default="{ row }">
-                <el-button v-if="row.id && row.source === 'manual'" size="small" text type="danger" @click="removeGroup(row)">
-                  删除
-                </el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+          <el-tabs v-model="groupsSubTab" class="groups-sub">
+            <el-tab-pane label="AI部门群" name="dept">
+              <AiDeptGroupsPanel ref="deptGroupsRef" />
+            </el-tab-pane>
+            <el-tab-pane label="全部提醒群" name="all">
+              <div class="grp-toolbar">
+                <div class="muted tip">
+                  聚合项目绑定群、AI部门群、公司会议群、工时排名群，以及消息收件箱里已出现过的钉钉群；可新增纯提醒群并设别名。
+                </div>
+                <el-button type="primary" size="small" @click="openCreateGroup">新增提醒群</el-button>
+              </div>
+              <div class="grp-meta muted">共 {{ groups.length }} 个群</div>
+              <el-table :data="groups" v-loading="loadingGroups" size="small" empty-text="暂无关联群" max-height="70vh">
+                <el-table-column label="别名" width="160">
+                  <template #default="{ row }">
+                    <el-input
+                      v-if="row.id"
+                      :model-value="row.alias || ''"
+                      size="small"
+                      placeholder="设别名"
+                      @change="(v: string) => saveAlias(row, v)"
+                    />
+                    <el-input
+                      v-else
+                      size="small"
+                      placeholder="补别名后入库"
+                      @change="(v: string) => upsertAlias(row, v)"
+                    />
+                  </template>
+                </el-table-column>
+                <el-table-column label="钉钉群名" min-width="160" prop="displayName" />
+                <el-table-column label="来源" width="100">
+                  <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
+                </el-table-column>
+                <el-table-column label="关联" min-width="180">
+                  <template #default="{ row }">
+                    <span class="muted">{{ [...(row.projectNames || []), ...(row.departmentNames || [])].slice(0, 3).join('、') || '—' }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="被引用" width="160">
+                  <template #default="{ row }">
+                    <el-tag v-for="u in row.usedBy || []" :key="u" size="small" effect="plain" class="used-tag">{{ u }}</el-tag>
+                    <span v-if="!(row.usedBy || []).length" class="muted">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="90" fixed="right">
+                  <template #default="{ row }">
+                    <el-button v-if="row.id && row.source === 'manual'" size="small" text type="danger" @click="removeGroup(row)">
+                      删除
+                    </el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -400,6 +440,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { aiMgmtApi } from '../api';
+import AiDeptGroupsPanel from '../components/AiDeptGroupsPanel.vue';
 import AiPbcAdminPanel from '../components/AiPbcAdminPanel.vue';
 import AiPbcReviewPanel from '../components/AiPbcReviewPanel.vue';
 import AiScoreAdminPanel from '../components/AiScoreAdminPanel.vue';
@@ -411,6 +452,8 @@ function thisMonth() {
 }
 
 const tab = ref('scores');
+const groupsSubTab = ref('dept');
+const deptGroupsRef = ref<{ reload?: () => void } | null>(null);
 const loading = ref(false);
 const loadingGroups = ref(false);
 const jobs = ref<any[]>([]);
@@ -487,6 +530,11 @@ function onTabChange(name: string | number) {
   const n = String(name);
   if (n === 'tasks' && !tdOptionsLoaded.value) loadTdOptions();
   if (n === 'pbc-review') pbcReviewPanelRef.value?.reload?.();
+  if (n === 'groups') {
+    loadGroups();
+    deptGroupsRef.value?.reload?.();
+  }
+  if (n === 'jobs') loadChaseOptions();
 }
 
 async function runTdPreview() {
@@ -564,7 +612,7 @@ function sourceLabel(s: string) {
     ({
       manual: '手工登记',
       project: '项目',
-      department: '部门',
+      department: 'AI部门群',
       work_rank: '工时排名',
       inbox: '群消息',
       company: '公司会议',
@@ -579,6 +627,19 @@ function presetsFor(job: any) {
   return (presets.value || []).filter((p) => p.freq === 'daily');
 }
 
+const chaseDeptOptions = ref<any[]>([]);
+const chaseProjectOptions = ref<any[]>([]);
+
+async function loadChaseOptions() {
+  try {
+    const r = await aiMgmtApi.pbcOptions();
+    chaseDeptOptions.value = r?.departments || [];
+    chaseProjectOptions.value = r?.projects || [];
+  } catch {
+    /* ignore */
+  }
+}
+
 function syncDraft() {
   for (const job of jobs.value) {
     draft[job.id] = {
@@ -586,6 +647,8 @@ function syncDraft() {
       windowFrom: job.windowFrom || '08:00',
       windowTo: job.windowTo || '21:00',
       groupIds: [...(job.groupIds || [])],
+      departmentIds: [...(job.departmentIds || [])],
+      projectIds: [...(job.projectIds || [])],
     };
   }
 }
@@ -617,10 +680,11 @@ async function loadGroups() {
 }
 
 async function reload() {
-  const ops = [loadJobs(), loadGroups()];
+  const ops = [loadJobs(), loadGroups(), loadChaseOptions()];
   if (tab.value === 'tasks') ops.push(loadTdOptions());
   if (tab.value === 'pbc') pbcPanelRef.value?.reload?.();
   if (tab.value === 'pbc-review') pbcReviewPanelRef.value?.reload?.();
+  if (tab.value === 'groups') deptGroupsRef.value?.reload?.();
   await Promise.all(ops);
 }
 
@@ -647,6 +711,15 @@ async function saveSchedule(job: any) {
 
 async function saveGroups(job: any) {
   await patchJob(job, { groupIds: draft[job.id]?.groupIds || [] });
+}
+
+async function saveChaseTargets(job: any) {
+  const d = draft[job.id] || {};
+  await patchJob(job, {
+    groupIds: d.groupIds || [],
+    departmentIds: d.departmentIds || [],
+    projectIds: d.projectIds || [],
+  });
 }
 
 async function applyPreset(job: any, p: any) {
