@@ -181,6 +181,126 @@ export class PbcService {
     };
   }
 
+  /**
+   * 待 AI 即时评审名单：本月 status=SUBMITTED 且已有事项
+   * - 附带是否已拆解、是否已在定时队列中
+   */
+  async listPendingAiReview(month?: string) {
+    const m = (month || '').trim() || this.currentMonth();
+    if (!MONTH_RE.test(m)) throw new BadRequestException('月份格式须为 YYYY-MM');
+    const rows = await this.prisma.pbc.findMany({
+      where: { month: m, status: 'SUBMITTED' },
+      orderBy: { updatedAt: 'asc' },
+      select: {
+        ownerId: true,
+        month: true,
+        total: true,
+        items: true,
+        updatedAt: true,
+        decomposedAt: true,
+        approvedByAi: true,
+      },
+    });
+    const pending = rows.filter((r) => Array.isArray(r.items) && (r.items as any[]).length > 0);
+    const ownerIds = pending.map((r) => r.ownerId);
+    const users = ownerIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: ownerIds } },
+          select: {
+            id: true,
+            name: true,
+            departmentId: true,
+            department: { select: { name: true } },
+          },
+        })
+      : [];
+    const um = new Map(users.map((u) => [u.id, u] as const));
+    const queued = await this.autoReviewQueue.listQueued(m).catch(
+      () =>
+        [] as Array<{
+          jobId: string;
+          ownerId: string;
+          month: string;
+          decompose: boolean;
+          state: string;
+          runAt: string | null;
+          delayMs: number;
+        }>,
+    );
+    const qMap = new Map(queued.map((q) => [q.ownerId, q] as const));
+
+    return {
+      month: m,
+      pendingCount: pending.length,
+      queuedCount: queued.length,
+      rows: pending.map((r) => {
+        const u = um.get(r.ownerId);
+        const items = (r.items as unknown as PbcItem[]) || [];
+        const q = qMap.get(r.ownerId);
+        return {
+          userId: r.ownerId,
+          name: u?.name || '未知',
+          departmentName: u?.department?.name || null,
+          month: r.month,
+          total: r.total,
+          itemCount: items.length,
+          itemsPreview: items
+            .slice(0, 3)
+            .map((it) => it.content)
+            .join('；'),
+          updatedAt: r.updatedAt,
+          decomposed: !!r.decomposedAt,
+          queued: !!q,
+          queueRunAt: q?.runAt || null,
+          queueDecompose: q ? q.decompose : null,
+        };
+      }),
+      queue: queued,
+    };
+  }
+
+  /** 即时一键 AI 代审（可批量）；默认审批后拆解任务 */
+  async runAiReviewNow(
+    month: string,
+    opts: { userIds?: string[]; allPending?: boolean; decompose?: boolean } = {},
+  ) {
+    const m = (month || '').trim();
+    if (!MONTH_RE.test(m)) throw new BadRequestException('月份格式须为 YYYY-MM');
+    const decompose = opts.decompose !== false;
+    let userIds = [...new Set((opts.userIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+    if (opts.allPending || !userIds.length) {
+      const pending = await this.listPendingAiReview(m);
+      userIds = pending.rows.map((r) => r.userId);
+    }
+    if (!userIds.length) return { month: m, total: 0, approved: 0, skipped: 0, failed: 0, results: [] as any[] };
+
+    const results: any[] = [];
+    let approved = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const uid of userIds) {
+      try {
+        await this.autoReviewQueue.cancel(uid, m).catch(() => undefined);
+        const r = await this.approveByAi(uid, m, { decompose });
+        if (r?.skipped) {
+          skipped += 1;
+        } else {
+          approved += 1;
+        }
+        results.push({ userId: uid, ...r });
+      } catch (e: any) {
+        failed += 1;
+        results.push({ userId: uid, skipped: false, error: String(e?.message || e).slice(0, 200) });
+      }
+    }
+    return { month: m, total: userIds.length, approved, skipped, failed, decompose, results };
+  }
+
+  private currentMonth() {
+    const d = new Date();
+    return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}`;
+  }
+
   /** 当前用户某月 PBC：无记录返回空计划（items: [], total: 0, status: DRAFT）；附带考核轴与自评可用信息 */
   async getMine(userId: string, month: string) {
     if (!MONTH_RE.test((month ?? '').trim())) throw new BadRequestException('月份格式须为 YYYY-MM');

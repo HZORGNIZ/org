@@ -3,7 +3,7 @@
     <div class="muted tip">
       按月底查看 PBC <strong>填写完成</strong>与<strong>自评完成</strong>情况；支持按部门 / 项目 / 全部筛选。
       可一键生成 AI 总结（已填人员 + 文案摘要），并对未填 / 未自评成员钉钉催办。
-      「AI PBC审核」可设置提交后延时自动代审，并可选自动拆解任务（记录标注为 AI代审）。
+      计划审批的「一键 AI代审 / 定时代审」请到旁边 Tab「AI审核PBC」。
     </div>
 
     <el-form :inline="true" class="filters" @submit.prevent>
@@ -57,63 +57,14 @@
       >催所选（{{ selectedIds.length }}）</el-button>
     </div>
 
-    <el-radio-group v-model="viewMode" size="small" class="view-mode" @change="onViewModeChange">
+    <el-radio-group v-model="viewMode" size="small" class="view-mode">
       <el-radio-button value="plan">填写人员视图</el-radio-button>
       <el-radio-button value="self">自评视图</el-radio-button>
       <el-radio-button value="missing-plan">未填写名单</el-radio-button>
       <el-radio-button value="missing-self">待自评名单</el-radio-button>
-      <el-radio-button value="auto-review">AI PBC审核</el-radio-button>
     </el-radio-group>
 
-    <div v-if="viewMode === 'auto-review'" class="auto-box">
-      <div class="auto-card">
-        <div class="auto-title">自动代审设置</div>
-        <div class="auto-row">
-          <span>开启自动代审</span>
-          <el-switch v-model="auto.enabled" @change="saveAuto" />
-        </div>
-        <div class="auto-row">
-          <span>成员填写提交后</span>
-          <el-radio-group v-model="auto.delayMinutes" size="small" @change="saveAuto">
-            <el-radio-button :value="30">半小时代审</el-radio-button>
-            <el-radio-button :value="60">一小时代审</el-radio-button>
-          </el-radio-group>
-        </div>
-        <div class="auto-row">
-          <el-checkbox v-model="auto.autoDecompose" @change="saveAuto">审批同时自动拆解任务（默认勾选）</el-checkbox>
-        </div>
-        <div class="muted auto-hint">
-          效果等同人工：审批通过并锁定 →（可选）AI 拆解并写入其默认项目任务。审核记录显示「（AI代审）」。
-          人工抢先审批/退回会自动取消排队。
-        </div>
-      </div>
-
-      <div class="auto-card">
-        <div class="sum-head">
-          <div class="auto-title">AI 代审记录</div>
-          <el-button size="small" :loading="logsLoading" @click="loadLogs">刷新记录</el-button>
-        </div>
-        <el-table :data="autoLogs" size="small" max-height="420" empty-text="暂无 AI 代审记录">
-          <el-table-column label="时间" width="160">
-            <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
-          </el-table-column>
-          <el-table-column label="月份" prop="month" width="90" />
-          <el-table-column label="成员" prop="ownerName" width="100" />
-          <el-table-column label="动作" width="130">
-            <template #default="{ row }">
-              <el-tag size="small" type="success">{{ row.label || 'AI代审' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="审批人" width="110">
-            <template #default> （AI代审） </template>
-          </el-table-column>
-          <el-table-column label="说明" prop="note" min-width="200" show-overflow-tooltip />
-        </el-table>
-      </div>
-    </div>
-
     <el-table
-      v-else
       v-loading="loading"
       :data="tableRows"
       size="small"
@@ -170,7 +121,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { aiMgmtApi } from '../api';
 
@@ -184,7 +135,7 @@ const month = ref(thisMonth());
 const scope = ref<'all' | 'department' | 'project'>('all');
 const departmentId = ref('');
 const projectId = ref('');
-const viewMode = ref<'plan' | 'self' | 'missing-plan' | 'missing-self' | 'auto-review'>('plan');
+const viewMode = ref<'plan' | 'self' | 'missing-plan' | 'missing-self'>('plan');
 const loading = ref(false);
 const summarizing = ref(false);
 const reminding = ref('');
@@ -195,63 +146,6 @@ const missingPlanUsers = ref<any[]>([]);
 const missingSelfUsers = ref<any[]>([]);
 const selectedIds = ref<string[]>([]);
 const aiResult = ref<any>(null);
-const auto = reactive({ enabled: false, delayMinutes: 30 as 30 | 60, autoDecompose: true });
-const autoLogs = ref<any[]>([]);
-const logsLoading = ref(false);
-let autoTimer: any = null;
-
-function fmtTime(v: string) {
-  return v ? String(v).slice(0, 19).replace('T', ' ') : '';
-}
-
-async function loadAuto() {
-  try {
-    const r = await aiMgmtApi.pbcAutoReview();
-    auto.enabled = !!r?.enabled;
-    auto.delayMinutes = Number(r?.delayMinutes) === 60 ? 60 : 30;
-    auto.autoDecompose = r?.autoDecompose !== false;
-  } catch {
-    /* ignore */
-  }
-}
-
-function saveAuto() {
-  clearTimeout(autoTimer);
-  autoTimer = setTimeout(async () => {
-    try {
-      const r = await aiMgmtApi.pbcAutoReviewSave({
-        enabled: auto.enabled,
-        delayMinutes: auto.delayMinutes,
-        autoDecompose: auto.autoDecompose,
-      });
-      auto.enabled = !!r?.enabled;
-      auto.delayMinutes = Number(r?.delayMinutes) === 60 ? 60 : 30;
-      auto.autoDecompose = r?.autoDecompose !== false;
-      ElMessage.success('自动代审设置已保存');
-    } catch (e: any) {
-      ElMessage.error(e?.response?.data?.message || '保存失败');
-    }
-  }, 300);
-}
-
-async function loadLogs() {
-  logsLoading.value = true;
-  try {
-    const r = await aiMgmtApi.pbcAutoReviewLogs(month.value);
-    autoLogs.value = r?.logs || [];
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '记录加载失败');
-  } finally {
-    logsLoading.value = false;
-  }
-}
-
-function onViewModeChange() {
-  if (viewMode.value === 'auto-review') {
-    loadAuto();
-    loadLogs();
-  }
-}
 
 const tableRows = computed(() => {
   if (viewMode.value === 'missing-plan') {
@@ -384,49 +278,16 @@ async function copyText(text: string) {
 onMounted(async () => {
   await loadOptions();
   await loadOverview();
-  await loadAuto();
 });
 
 defineExpose({
-  reload: () => {
-    if (viewMode.value === 'auto-review') {
-      loadAuto();
-      loadLogs();
-    } else loadOverview();
-  },
+  reload: () => loadOverview(),
 });
 </script>
 
 <style scoped>
 .tip {
   margin-bottom: 12px;
-  line-height: 1.5;
-}
-.auto-box {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.auto-card {
-  border: 1px solid #e8eef6;
-  border-radius: 12px;
-  padding: 14px;
-  background: #fff;
-}
-.auto-title {
-  font-weight: 700;
-  margin-bottom: 10px;
-}
-.auto-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-  font-size: 13px;
-}
-.auto-hint {
-  font-size: 12px;
   line-height: 1.5;
 }
 .filters {

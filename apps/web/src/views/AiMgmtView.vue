@@ -172,10 +172,17 @@
         </div>
       </el-tab-pane>
 
-      <!-- ========== AI 管理 PBC ========== -->
+      <!-- ========== AI 管理 PBC（填写/自评/催办） ========== -->
       <el-tab-pane label="AI管理PBC" name="pbc">
         <div class="page-card">
           <AiPbcAdminPanel ref="pbcPanelRef" />
+        </div>
+      </el-tab-pane>
+
+      <!-- ========== AI 审核 PBC（即时一键代审 + 可选定时） ========== -->
+      <el-tab-pane label="AI审核PBC" name="pbc-review">
+        <div class="page-card">
+          <AiPbcReviewPanel ref="pbcReviewPanelRef" />
         </div>
       </el-tab-pane>
 
@@ -394,6 +401,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { aiMgmtApi } from '../api';
 import AiPbcAdminPanel from '../components/AiPbcAdminPanel.vue';
+import AiPbcReviewPanel from '../components/AiPbcReviewPanel.vue';
 import AiScoreAdminPanel from '../components/AiScoreAdminPanel.vue';
 
 function thisMonth() {
@@ -444,6 +452,7 @@ const tdPreviewing = ref(false);
 const tdCommitting = ref(false);
 const tdOptionsLoaded = ref(false);
 const pbcPanelRef = ref<{ reload?: () => void } | null>(null);
+const pbcReviewPanelRef = ref<{ reload?: () => void } | null>(null);
 
 async function loadTdOptions() {
   try {
@@ -475,7 +484,9 @@ function onTdAssigneeChange(row: any, id: string) {
 }
 
 function onTabChange(name: string | number) {
-  if (String(name) === 'tasks' && !tdOptionsLoaded.value) loadTdOptions();
+  const n = String(name);
+  if (n === 'tasks' && !tdOptionsLoaded.value) loadTdOptions();
+  if (n === 'pbc-review') pbcReviewPanelRef.value?.reload?.();
 }
 
 async function runTdPreview() {
@@ -609,6 +620,7 @@ async function reload() {
   const ops = [loadJobs(), loadGroups()];
   if (tab.value === 'tasks') ops.push(loadTdOptions());
   if (tab.value === 'pbc') pbcPanelRef.value?.reload?.();
+  if (tab.value === 'pbc-review') pbcReviewPanelRef.value?.reload?.();
   await Promise.all(ops);
 }
 

@@ -1399,10 +1399,18 @@ export const aiMgmtApi = {
     projectId?: string | null;
     autoMissing?: boolean;
   }) => api.post<any>('/ai-mgmt/pbc/remind', data),
-  /** AI PBC 自动代审 */
+  /** AI PBC 审核（即时一键 + 定时设置） */
   pbcAutoReview: () => api.get<any>('/ai-mgmt/pbc/auto-review'),
   pbcAutoReviewSave: (data: { enabled?: boolean; delayMinutes?: number; autoDecompose?: boolean }) =>
     api.post<any>('/ai-mgmt/pbc/auto-review', data),
+  pbcAutoReviewPending: (month?: string) =>
+    api.get<any>('/ai-mgmt/pbc/auto-review/pending', month ? { month } : undefined),
+  pbcAutoReviewRunNow: (data: {
+    month: string;
+    userIds?: string[];
+    allPending?: boolean;
+    decompose?: boolean;
+  }) => api.post<any>('/ai-mgmt/pbc/auto-review/run-now', data),
   pbcAutoReviewLogs: (month?: string) =>
     api.get<any>('/ai-mgmt/pbc/auto-review/logs', month ? { month } : undefined),
   /** AI 评估跑批（月/周） */

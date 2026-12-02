@@ -164,6 +164,30 @@ export class AiMgmtController {
     return this.pbc.saveAutoReviewSettings(body || {});
   }
 
+  /** 待即时 AI 评审名单（SUBMITTED） */
+  @Get('pbc/auto-review/pending')
+  pbcAutoReviewPending(@Query('month') month?: string) {
+    return this.pbc.listPendingAiReview(month);
+  }
+
+  /** 即时一键 AI 代审（可选拆解任务） */
+  @Post('pbc/auto-review/run-now')
+  pbcAutoReviewRunNow(
+    @Body()
+    body: {
+      month?: string;
+      userIds?: string[];
+      allPending?: boolean;
+      decompose?: boolean;
+    },
+  ) {
+    return this.pbc.runAiReviewNow(String(body?.month || ''), {
+      userIds: body?.userIds,
+      allPending: body?.allPending !== false && !(body?.userIds || []).length,
+      decompose: body?.decompose !== false,
+    });
+  }
+
   /** AI 代审记录 */
   @Get('pbc/auto-review/logs')
   pbcAutoReviewLogs(@Query('month') month?: string) {
