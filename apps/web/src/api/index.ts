@@ -84,10 +84,17 @@ export const statsApi = {
   /** 按部门/项目/人员的聚合排行（scope: dept|project|user；period: week|month|quarter） */
   dashboard: (scope: 'dept' | 'project' | 'user', period: 'week' | 'month' | 'quarter') =>
     api.get<any>(`/stats/dashboard?scope=${scope}&period=${period}`),
-  /** 瀑布流总览：AI 工作统计 + 多维小排行（全员） */
-  hub: (period?: 'week' | 'month') => api.get<any>('/stats/hub', period ? { period } : undefined),
+  /**
+   * 管理者总览：KPI + 趋势 + 排行
+   * mode=week|month；week=周一日期；month=YYYY-MM；默认上周/上月
+   */
+  hub: (opts?: { mode?: 'week' | 'month'; week?: string; month?: string }) =>
+    api.get<any>('/stats/hub', opts || undefined),
   /** AI 工作统计 */
   aiWork: (period?: 'week' | 'month') => api.get<any>('/stats/ai-work', period ? { period } : undefined),
+  /** 人/部门/项目趋势（grain=week|month） */
+  trends: (opts: { scope: 'user' | 'dept' | 'project'; id: string; grain?: 'week' | 'month'; n?: number }) =>
+    api.get<any>('/stats/trends', opts),
 };
 
 // ---------- 成员画像 ----------

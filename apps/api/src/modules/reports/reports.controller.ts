@@ -108,7 +108,7 @@ export class ReportsController {
     return this.reports.hoursRanking(me, { scope, projectId, departmentId, date, all: all === '1' });
   }
 
-  /** 日报数量排行：scope=week 本周 / 默认本月；?all=1 取全公司口径 */
+  /** 日报数量排行：scope=week 本周 / 默认本月；?all=1 取全公司口径；date/month 可锚定历史周月 */
   @Get('report-count-ranking')
   reportCountRanking(
     @CurrentUser() me: { id: string; role: string },
@@ -116,8 +116,17 @@ export class ReportsController {
     @Query('scope') scope?: string,
     @Query('projectId') projectId?: string,
     @Query('departmentId') departmentId?: string,
+    @Query('date') date?: string,
+    @Query('month') month?: string,
   ) {
-    return this.reports.reportCountRanking(me, { scope, all: all === '1', projectId, departmentId });
+    return this.reports.reportCountRanking(me, {
+      scope,
+      all: all === '1',
+      projectId,
+      departmentId,
+      date,
+      month,
+    });
   }
 
   /** 手写周报弹窗的下拉数据源：可归属的项目/部门 + 本周周次标注 */

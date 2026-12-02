@@ -25,15 +25,49 @@ export class StatsController {
     return this.stats.dashboard(me, scope, period);
   }
 
-  /** 瀑布流总览：AI 工作统计 + 多维小排行（全员可读） */
+  /**
+   * 管理者总览：KPI + 趋势 + 投入/产出排行 + AI
+   * mode=week|month（兼容旧 period）；week=周一 YYYY-MM-DD；month=YYYY-MM
+   * 默认：上周 / 上月（完整周期）
+   */
   @Get('hub')
-  hub(@CurrentUser() me: { id: string; role: string }, @Query('period') period?: string) {
-    return this.hubSvc.hub(me, period);
+  hub(
+    @CurrentUser() me: { id: string; role: string },
+    @Query('mode') mode?: string,
+    @Query('period') period?: string,
+    @Query('week') week?: string,
+    @Query('month') month?: string,
+  ) {
+    return this.hubSvc.hub(me, { mode: mode || period, week, month });
   }
 
   /** 仅 AI 工作统计（调用量 / 进展产出 / 能力清单） */
   @Get('ai-work')
   aiWork(@Query('period') period?: string) {
     return this.hubSvc.aiWork(period);
+  }
+
+  /**
+   * 实体趋势：人 / 部门 / 项目的工时与任务周月曲线
+   * 供看板下钻，后续个人/部门/项目工作台复用
+   */
+  @Get('trends')
+  trends(
+    @Query('scope') scope?: string,
+    @Query('id') id?: string,
+    @Query('grain') grain?: string,
+    @Query('n') n?: string,
+  ) {
+    const sc = scope === 'dept' || scope === 'project' || scope === 'user' ? scope : 'user';
+    const eid = String(id || '').trim();
+    if (!eid) {
+      return { scope: sc, id: '', grain: grain === 'month' ? 'month' : 'week', labels: [], series: [], points: [] };
+    }
+    return this.hubSvc.entityTrends({
+      scope: sc,
+      id: eid,
+      grain,
+      n: n ? Number(n) : undefined,
+    });
   }
 }

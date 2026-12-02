@@ -538,26 +538,39 @@ export class ReportsService {
    */
   async reportCountRanking(
     me: { id: string; role: string },
-    opts: { scope?: string; projectId?: string; departmentId?: string; all?: boolean } = {},
+    opts: {
+      scope?: string;
+      projectId?: string;
+      departmentId?: string;
+      all?: boolean;
+      /** 锚定日 YYYY-MM-DD（周模式取该日所在周；月模式可配合 month） */
+      date?: string;
+      /** 指定自然月 YYYY-MM（优先于当前月） */
+      month?: string;
+    } = {},
   ) {
     const scopeKind = opts.scope === 'week' ? 'week' : 'month';
-    const bj = new Date(Date.now() + CN_OFFSET_MS);
-    const y = bj.getUTCFullYear();
-    const mo = bj.getUTCMonth(); // 0 起始
+    const ref = opts.date ? this.dayStartOf(opts.date) : new Date();
+    const bj = new Date(ref.getTime() + CN_OFFSET_MS);
+    let y = bj.getUTCFullYear();
+    let mo = bj.getUTCMonth(); // 0 起始
+    const monthOpt = String(opts.month || '').trim();
+    if (scopeKind === 'month' && /^\d{4}-\d{2}$/.test(monthOpt)) {
+      y = Number(monthOpt.slice(0, 4));
+      mo = Number(monthOpt.slice(5, 7)) - 1;
+    }
     const month = `${y}-${String(mo + 1).padStart(2, '0')}`;
     let gte: Date;
     let lt: Date;
     let label: string;
     let week: string | null = null;
     if (scopeKind === 'week') {
-      // 北京本周：周一起 7 天，与工时排行的周口径一致
-      const monday = beijingMondayOf(new Date());
+      const monday = beijingMondayOf(ref);
       gte = monday;
       lt = new Date(monday.getTime() + 7 * 86400000);
       week = beijingMondayDate(monday);
       label = `${week} 起本周`;
     } else {
-      // 北京自然月 → 绝对时刻（日报 periodStart 存的是北京日历日的零点时刻）
       gte = new Date(Date.UTC(y, mo, 1) - CN_OFFSET_MS);
       lt = new Date(Date.UTC(y, mo + 1, 1) - CN_OFFSET_MS);
       label = `${y} 年 ${mo + 1} 月累计`;
