@@ -2200,3 +2200,37 @@ model AiScoreDept {
   @@index([month, departmentId])
   @@index([month, totalScore])
 }
+
+// ========== 老板分身 · 钉钉会议纪要（听记）收录 ==========
+// 默认存摘要+行动项；会议有「书书」参与时额外拉逐字稿并摘录其发言
+model BossMeetingMinutes {
+  id               String    @id @default(cuid())
+  taskUuid         String    @unique // 钉钉听记 ID
+  title            String
+  url              String?
+  startAt          DateTime?
+  endAt            DateTime?
+  durationMs       Int?
+  summary          String? // 听记全文摘要（Markdown）
+  keywords         Json? // string[]
+  actionItems      Json? // string[]
+  participantsText String? // 摘要里解析出的参与人原文
+  // 出处：已关联项目群 / 部门群 / 登记群；机密项目也同步
+  sources          Json      @default("[]") // [{ type, id?, name, conversationId?, groupName? }]
+  sourceLabel      String? // 展示用「项目「x」群 / 部门「y」群」
+  matchConfidence  String    @default("unmatched") // confirmed | suspected | unmatched
+  // 书书
+  hasShushu        Boolean   @default(false)
+  shushuQuotes     Json? // [{ nickName, text, startMs? }]
+  transcriptPulled Boolean   @default(false)
+  // AI 速览
+  aiBrief          String?
+  aiBriefAt        DateTime?
+  syncedAt         DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([startAt])
+  @@index([hasShushu])
+  @@index([syncedAt])
+}

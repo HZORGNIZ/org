@@ -630,6 +630,16 @@ export interface MeetingTemplate {
   autoPilot?: boolean;
   slots?: any[];
 }
+/** 老板分身 · 会议纪要收录 */
+export const bossMinutesApi = {
+  list: (params?: { q?: string; hasShushu?: string; projectId?: string; limit?: number }) =>
+    api.get<any>('/boss/minutes', params),
+  sources: () => api.get<any>('/boss/minutes/sources'),
+  detail: (id: string) => api.get<any>(`/boss/minutes/${id}`),
+  sync: (data?: { days?: number }) => api.post<any>('/boss/minutes/sync', data || {}),
+  aiBrief: (data: { ids: string[] }) => api.post<any>('/boss/minutes/ai-brief', data),
+};
+
 export const meetingsApi = {
   list: (params: { view?: string; scope?: string; status?: string; type?: string; kind?: string; keyword?: string }) =>
     api.get<MeetingRow[]>('/meetings', params),
