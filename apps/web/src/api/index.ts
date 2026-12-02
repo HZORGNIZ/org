@@ -1390,8 +1390,12 @@ export const aiMgmtApi = {
   taskChaseSave: (data: any) => api.post<any>('/ai-mgmt/task-chase', data),
   taskChaseDraft: (data: any) => api.post<any>('/ai-mgmt/task-chase/remind/draft', data),
   taskChaseRemind: (data: any) => api.post<any>('/ai-mgmt/task-chase/remind', data),
-  taskBriefPreview: (data: { brief: string; assignToOwner?: boolean; month?: string }) =>
-    api.post<any>('/ai-mgmt/task-decompose/brief-preview', data),
+  taskBriefPreview: (data: {
+    brief: string;
+    assignMode?: 'owner' | 'members';
+    assignToOwner?: boolean;
+    month?: string;
+  }) => api.post<any>('/ai-mgmt/task-decompose/brief-preview', data),
   taskGapPreview: (data: { projectIds: string[]; month?: string; notes?: string; extraHint?: string }) =>
     api.post<any>('/ai-mgmt/task-decompose/gap-preview', data),
   /** AI 一键分解预览（不落库）：排期 + 成员 PBC */

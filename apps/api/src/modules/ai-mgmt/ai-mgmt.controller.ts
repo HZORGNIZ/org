@@ -176,11 +176,17 @@ export class AiMgmtController {
     return this.taskGap.remind(body || {});
   }
 
-  /** 自然语言布置：一段话 → 多项目任务预览（默认负责人） */
+  /** 自然语言布置：一段话 → 多项目任务预览（负责人 / 项目全员自选） */
   @Post('task-decompose/brief-preview')
   taskBriefPreview(
     @CurrentUser() me: CurrentUserPayload,
-    @Body() body: { brief?: string; assignToOwner?: boolean; month?: string },
+    @Body()
+    body: {
+      brief?: string;
+      assignMode?: 'owner' | 'members';
+      assignToOwner?: boolean;
+      month?: string;
+    },
   ) {
     return this.taskGap.briefPreview(me, body || {});
   }

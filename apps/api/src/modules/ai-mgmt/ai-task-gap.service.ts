@@ -354,12 +354,18 @@ export class AiTaskGapService {
   }
 
   /**
-   * 自然语言布置：一段话说明给哪些项目布置什么任务 → AI 拆解，默认指派项目负责人
+   * 自然语言布置：一段话说明给哪些项目布置什么任务 → AI 拆解
+   * assignMode=owner 默认项目负责人；members 项目全员，预览里由管理员自选
    */
-  async briefPreview(me: CurrentUserPayload, body: { brief?: string; assignToOwner?: boolean; month?: string }) {
+  async briefPreview(
+    me: CurrentUserPayload,
+    body: { brief?: string; assignMode?: 'owner' | 'members'; assignToOwner?: boolean; month?: string },
+  ) {
     const brief = String(body.brief || '').trim();
     if (brief.length < 8) throw new BadRequestException('请写清楚要给哪些项目布置哪些任务');
-    const assignToOwner = body.assignToOwner !== false;
+    const assignMode: 'owner' | 'members' =
+      body.assignMode === 'members' || body.assignToOwner === false ? 'members' : 'owner';
+    const assignToOwner = assignMode === 'owner';
     const month = String(body.month || fmtBeijingDate(new Date()).slice(0, 7));
 
     const projects = await this.prisma.project.findMany({
@@ -374,9 +380,36 @@ export class AiTaskGapService {
         members: { select: { user: { select: { id: true, name: true, active: true } } } },
       },
     });
+
+    const projectMembers = (p: (typeof projects)[0]) => {
+      const list = [
+        { id: p.ownerId, name: p.owner?.name || '负责人' },
+        ...p.members
+          .filter((m) => m.user?.active !== false && m.user!.id !== p.ownerId)
+          .map((m) => ({ id: m.user!.id, name: m.user!.name })),
+      ];
+      // 去重
+      const seen = new Set<string>();
+      return list.filter((m) => {
+        if (seen.has(m.id)) return false;
+        seen.add(m.id);
+        return true;
+      });
+    };
+
     const catalog = projects
-      .map((p) => `- ${p.name} | id=${p.id} | 负责人=${p.owner?.name || ''}(${p.ownerId})`)
+      .map((p) => {
+        const mem = projectMembers(p)
+          .map((m) => `${m.name}(${m.id})${m.id === p.ownerId ? '[负责人]' : ''}`)
+          .join('、');
+        return `- ${p.name} | id=${p.id} | 负责人=${p.owner?.name || ''}(${p.ownerId}) | 全员=${mem || '仅负责人'}`;
+      })
       .join('\n');
+
+    const assignHint =
+      assignMode === 'owner'
+        ? '指派规则：每条任务默认指派给该项目负责人（owner）；assigneeId/assigneeName 填负责人。'
+        : '指派规则：可在项目全员中分配；若用户未点名具体人，assigneeId/assigneeName 可留空，由管理员在预览里自选。尽量在成员间均衡，不要全堆给负责人。';
 
     let parsed: any = null;
     try {
@@ -386,6 +419,7 @@ export class AiTaskGapService {
       }>('project.task.brief_decompose', {
         catalog,
         brief: brief.slice(0, 6000),
+        assignHint,
       });
     } catch (e: any) {
       this.logger.warn(`brief decompose AI fail: ${e?.message || e}`);
@@ -406,17 +440,24 @@ export class AiTaskGapService {
         }
       }
       if (!p) continue;
-      const members = [
-        { id: p.ownerId, name: p.owner?.name || '负责人' },
-        ...p.members
-          .filter((m) => m.user?.active !== false)
-          .map((m) => ({ id: m.user!.id, name: m.user!.name })),
-      ];
+      const members = projectMembers(p);
       const owner = members.find((m) => m.id === p!.ownerId) || members[0];
-      let assignee = owner;
-      if (!assignToOwner && t.assigneeId) {
-        const hit = members.find((m) => m.id === t.assigneeId);
-        if (hit) assignee = hit;
+      let assigneeId = '';
+      let assigneeName = '';
+      if (assignToOwner) {
+        assigneeId = owner?.id || '';
+        assigneeName = owner?.name || '';
+      } else {
+        // 全员模式：优先用 AI 指定的成员；对不上则留空，前端自选
+        const byAid = t.assigneeId ? members.find((m) => m.id === t.assigneeId) : null;
+        const byAname = t.assigneeName
+          ? members.find((m) => m.name === String(t.assigneeName).trim())
+          : null;
+        const hit = byAid || byAname;
+        if (hit) {
+          assigneeId = hit.id;
+          assigneeName = hit.name;
+        }
       }
       const title = String(t.title || '').trim().slice(0, 80);
       if (!title) continue;
@@ -425,8 +466,8 @@ export class AiTaskGapService {
         key: `brief-${p.id}-${tasks.length}`,
         projectId: p.id,
         projectName: p.name,
-        assigneeId: assignee.id,
-        assigneeName: assignee.name,
+        assigneeId,
+        assigneeName,
         title,
         description: String(t.description || '').trim().slice(0, 2000),
         dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(t.dueDate || '')) ? String(t.dueDate) : null,
@@ -435,18 +476,19 @@ export class AiTaskGapService {
       });
     }
 
-    // AI 失败时兜底：从 brief 里用项目名硬匹配，每项目一条「跟进」任务给负责人
+    // AI 失败时兜底：从 brief 里用项目名硬匹配
     if (!tasks.length) {
       for (const p of projects) {
         if (!brief.includes(p.name)) continue;
+        const ownerName = p.owner?.name || '负责人';
         tasks.push({
           key: `brief-fallback-${p.id}`,
           projectId: p.id,
           projectName: p.name,
-          assigneeId: p.ownerId,
-          assigneeName: p.owner?.name || '负责人',
+          assigneeId: assignToOwner ? p.ownerId : '',
+          assigneeName: assignToOwner ? ownerName : '',
           title: `跟进：${p.name}相关工作`,
-          description: `依据布置说明自动生成，请负责人细化拆解。\n\n原文摘录：\n${brief.slice(0, 800)}`,
+          description: `依据布置说明自动生成，请细化拆解。\n\n原文摘录：\n${brief.slice(0, 800)}`,
           dueDate: null,
           priority: 'MEDIUM',
           fromPhase: '自然语言布置·兜底',
@@ -458,23 +500,19 @@ export class AiTaskGapService {
       throw new BadRequestException('未能从说明中匹配到项目，请写清项目全名后再试');
     }
 
-    // 复用 commit 前的成员表：塞进 preview 结构，方便前端改指派
     const membersByProject: Record<string, Array<{ id: string; name: string }>> = {};
     for (const t of tasks) {
       if (membersByProject[t.projectId]) continue;
       const p = byId.get(t.projectId)!;
-      const list = [
-        { id: p.ownerId, name: p.owner?.name || '负责人' },
-        ...p.members
-          .filter((m) => m.user?.active !== false && m.user!.id !== p.ownerId)
-          .map((m) => ({ id: m.user!.id, name: m.user!.name })),
-      ];
-      membersByProject[t.projectId] = list;
+      membersByProject[t.projectId] = projectMembers(p);
     }
 
     return {
       month,
+      assignMode,
       assignToOwner,
+      /** 前端：全员模式时提示用户自选 */
+      clearAssignee: assignMode === 'members',
       unmatched: Array.isArray(parsed?.unmatched) ? parsed.unmatched : [],
       meta: {
         month,

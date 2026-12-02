@@ -64,7 +64,7 @@
       <!-- 自然语言布置 -->
       <el-tab-pane label="AI布置拆解" name="brief">
         <div class="muted tip">
-          写一段话说明给哪些项目布置什么任务；AI 自动拆解，默认指派给<strong>项目负责人</strong>。确认后写入任务看板。
+          写一段话说明给哪些项目布置什么任务；AI 自动拆解。指派可选「项目负责人」或「项目全员」（预览里自己改选）。确认后写入任务看板。
         </div>
         <el-input
           v-model="brief"
@@ -75,7 +75,11 @@
           placeholder="例：给「红蛛平台」补联调与验收任务；「硬件仓」本周完成采购清单；「官网改版」推进首页视觉走查……"
         />
         <div class="bar" style="margin-top: 10px">
-          <el-checkbox v-model="assignToOwner">默认指派项目负责人</el-checkbox>
+          <span class="muted">指派给</span>
+          <el-radio-group v-model="assignMode" size="small">
+            <el-radio-button value="owner">默认项目负责人</el-radio-button>
+            <el-radio-button value="members">项目全员（自己选）</el-radio-button>
+          </el-radio-group>
           <el-button type="primary" :loading="briefLoading" @click="runBrief">AI 拆解预览</el-button>
           <el-button type="success" :disabled="!briefTasks.length" :loading="commitLoading" @click="commitTasks">
             确认创建（{{ briefTasks.length }}）
@@ -83,9 +87,16 @@
         </div>
         <el-table v-if="briefTasks.length" :data="briefTasks" size="small" class="mt" max-height="420">
           <el-table-column label="项目" prop="projectName" min-width="120" />
-          <el-table-column label="负责人" min-width="120">
+          <el-table-column label="指派给" min-width="140">
             <template #default="{ row }">
-              <el-select v-model="row.assigneeId" size="small" filterable @change="(id: string) => syncName(row, id)">
+              <el-select
+                v-model="row.assigneeId"
+                size="small"
+                filterable
+                clearable
+                :placeholder="assignMode === 'members' ? '请选择成员' : '负责人'"
+                @change="(id: string) => syncName(row, id)"
+              >
                 <el-option
                   v-for="m in (membersByProject[row.projectId] || [])"
                   :key="m.id"
@@ -160,7 +171,8 @@ const remindConvs = ref<string[]>([]);
 const remindSending = ref(false);
 
 const brief = ref('');
-const assignToOwner = ref(true);
+/** owner=默认负责人；members=项目全员，预览里自己选 */
+const assignMode = ref<'owner' | 'members'>('owner');
 const briefLoading = ref(false);
 const commitLoading = ref(false);
 const briefTasks = ref<any[]>([]);
@@ -252,12 +264,23 @@ async function runBrief() {
   try {
     const data = await aiMgmtApi.taskBriefPreview({
       brief: brief.value,
-      assignToOwner: assignToOwner.value,
+      assignMode: assignMode.value,
+      assignToOwner: assignMode.value === 'owner',
     });
-    briefTasks.value = data.tasks || [];
+    briefTasks.value = (data.tasks || []).map((t: any) => {
+      // 全员模式：若服务端未指定或只落了负责人，清空方便自己选（仍可改下拉）
+      if (assignMode.value === 'members' && data.clearAssignee) {
+        return { ...t, assigneeId: t.assigneeId || '', assigneeName: t.assigneeName || '' };
+      }
+      return t;
+    });
     membersByProject.value = data.membersByProject || {};
     unmatched.value = data.unmatched || [];
-    ElMessage.success(`预览 ${briefTasks.value.length} 条`);
+    ElMessage.success(
+      assignMode.value === 'members'
+        ? `预览 ${briefTasks.value.length} 条，请在「指派给」中为每条选择成员`
+        : `预览 ${briefTasks.value.length} 条`,
+    );
   } finally {
     briefLoading.value = false;
   }
@@ -265,11 +288,16 @@ async function runBrief() {
 
 function syncName(row: any, id: string) {
   const m = (membersByProject.value[row.projectId] || []).find((x) => x.id === id);
-  if (m) row.assigneeName = m.name;
+  row.assigneeName = m?.name || '';
 }
 
 async function commitTasks() {
   if (!briefTasks.value.length) return;
+  const missing = briefTasks.value.filter((t) => !String(t.assigneeId || '').trim());
+  if (missing.length) {
+    ElMessage.warning(`还有 ${missing.length} 条未选择指派成员`);
+    return;
+  }
   commitLoading.value = true;
   try {
     const r = await aiMgmtApi.taskDecomposeCommit({ tasks: briefTasks.value });
