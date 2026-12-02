@@ -84,6 +84,10 @@ export const statsApi = {
   /** 按部门/项目/人员的聚合排行（scope: dept|project|user；period: week|month|quarter） */
   dashboard: (scope: 'dept' | 'project' | 'user', period: 'week' | 'month' | 'quarter') =>
     api.get<any>(`/stats/dashboard?scope=${scope}&period=${period}`),
+  /** 瀑布流总览：AI 工作统计 + 多维小排行（全员） */
+  hub: (period?: 'week' | 'month') => api.get<any>('/stats/hub', period ? { period } : undefined),
+  /** AI 工作统计 */
+  aiWork: (period?: 'week' | 'month') => api.get<any>('/stats/ai-work', period ? { period } : undefined),
 };
 
 // ---------- 成员画像 ----------
