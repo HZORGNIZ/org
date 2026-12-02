@@ -173,23 +173,19 @@
           </template>
           <div v-else class="muted skip-hint">已确认本项目不需要里程碑，审批人将看到该确认结果</div>
         </el-form-item>
-        <el-form-item required>
+        <el-form-item>
           <template #label>
-            <span>项目需求文档</span>
-            <el-checkbox v-model="createForm.skipRequirementDoc" class="skip-check">本项目确定不需要需求文档</el-checkbox>
+            <span>项目需求文档<span class="muted">（可选）</span></span>
           </template>
-          <template v-if="!createForm.skipRequirementDoc">
-            <input ref="reqDocInputRef" id="req-doc-input" type="file" multiple style="display: none" @change="onPickDocs" />
-            <div class="doc-picker">
-              <el-button size="small" @click="pickDocs">选择文件</el-button>
-              <span v-if="!reqDocFiles.length" class="muted">尚未选择（必填，至少一份）</span>
-              <el-button v-else text type="danger" size="small" @click="clearDocs">清空</el-button>
-            </div>
-            <ul v-if="reqDocFiles.length" class="doc-list muted">
-              <li v-for="(f, i) in reqDocFiles" :key="i">{{ f.name }} <span class="muted">({{ Math_ceil(f.size / 1024) }} KB)</span></li>
-            </ul>
-          </template>
-          <div v-else class="muted skip-hint">已确认本项目不需要需求文档，审批人将看到该确认结果</div>
+          <input ref="reqDocInputRef" id="req-doc-input" type="file" multiple style="display: none" @change="onPickDocs" />
+          <div class="doc-picker">
+            <el-button size="small" @click="pickDocs">选择文件</el-button>
+            <span v-if="!reqDocFiles.length" class="muted">可不传，创建后也可在项目文档空间补充</span>
+            <el-button v-else text type="danger" size="small" @click="clearDocs">清空</el-button>
+          </div>
+          <ul v-if="reqDocFiles.length" class="doc-list muted">
+            <li v-for="(f, i) in reqDocFiles" :key="i">{{ f.name }} <span class="muted">({{ Math_ceil(f.size / 1024) }} KB)</span></li>
+          </ul>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -534,13 +530,10 @@ async function create() {
     ElMessage.warning('请填写至少一个里程碑；确实不需要请勾选「本项目确定不需要里程碑」');
     return;
   }
-  if (!createForm.skipRequirementDoc && !reqDocFiles.value.length) {
-    ElMessage.warning('请上传至少一份需求文档；确实不需要请勾选「本项目确定不需要需求文档」');
-    return;
-  }
   creating.value = true;
   try {
-    // 三步协调：1) 创建项目（携带豁免确认） 2) 逐个上传需求文档到项目空间 3) PATCH 回写 requirementDocIds
+    // 需求文档非必填：无文件时记 skipRequirementDoc；有文件则创建后上传再 PATCH
+    const skipRequirementDoc = reqDocFiles.value.length === 0;
     const created: any = await projectsApi.create({
       name: createForm.name,
       description: createForm.description,
@@ -551,7 +544,7 @@ async function create() {
       startDate: createForm.startDate,
       endDate: createForm.endDate,
       skipMilestone: createForm.skipMilestone,
-      skipRequirementDoc: createForm.skipRequirementDoc,
+      skipRequirementDoc,
       milestones: validMs.map((ms) => ({ name: ms.name.trim(), dueDate: ms.dueDate, description: ms.description?.trim() || null })),
     });
     const projectId: string = created?.id;

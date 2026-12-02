@@ -1513,8 +1513,6 @@ export const aiScoresApi = {
 // ---------- 到岗预约（实践计划看板 + 开放可来预约；更多记录可查） ----------
 export const officeVisitsApi = {
   week: (from?: string) => api.get<any>('/office-visits/week', from ? { from } : undefined),
-  board: () => api.get<any>('/office-visits/board'),
-  todayPlanned: () => api.get<any>('/office-visits/today-planned'),
   history: (days?: number) => api.get<any>('/office-visits/history', days ? { days } : undefined),
   createOpen: (data: { date: string; startMin: number | string; endMin: number | string; note?: string }) =>
     api.post<any>('/office-visits/opens', data),

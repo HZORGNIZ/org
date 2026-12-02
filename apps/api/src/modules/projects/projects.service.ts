@@ -142,7 +142,7 @@ export class ProjectsService {
     return memberIds.filter((id) => !bossIds.has(id));
   }
 
-  /** 立项确认强制项：里程碑与需求文档默认必填，只有创建人显式勾选「确定不需要」才豁免 */
+  /** 立项确认：里程碑默认必填（可勾选豁免）；需求文档非必填 */
   private assertKickoffConfirmations(opts: {
     milestoneCount: number;
     docCount: number;
@@ -151,9 +151,6 @@ export class ProjectsService {
   }) {
     if (!opts.skipMilestone && opts.milestoneCount === 0) {
       throw new BadRequestException('请填写至少一个里程碑；确实不需要请勾选「本项目确定不需要里程碑」');
-    }
-    if (!opts.skipRequirementDoc && opts.docCount === 0) {
-      throw new BadRequestException('请上传项目需求文档；确实不需要请勾选「本项目确定不需要需求文档」');
     }
   }
 

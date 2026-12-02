@@ -11,25 +11,13 @@ import { OfficeVisitService } from './office-visit.service';
 export class OfficeVisitController {
   constructor(private office: OfficeVisitService) {}
 
-  /** 近 7 天总览（开放窗 + 预约） */
+  /** 近 7 天总览 */
   @Get('week')
   week(@CurrentUser() me: CurrentUserPayload, @Query('from') from?: string) {
     return this.office.week(me, from);
   }
 
-  /** 到岗看板：过去 3 天 + 未来 7 天（实践计划名单 + 实际到岗着色） */
-  @Get('board')
-  board(@CurrentUser() me: CurrentUserPayload) {
-    return this.office.board(me);
-  }
-
-  /** 今日实践计划到岗名单（首页轮播） */
-  @Get('today-planned')
-  todayPlanned(@CurrentUser() me: CurrentUserPayload) {
-    return this.office.todayPlanned(me);
-  }
-
-  /** 更多记录（今天之前，默认 30 天） */
+  /** 历史记录（今天之前，默认 30 天） */
   @Get('history')
   history(@CurrentUser() me: CurrentUserPayload, @Query('days') days?: string) {
     return this.office.history(me, days);

@@ -25,7 +25,6 @@ const AI_CAPABILITIES = [
   { id: 'ai_score', name: 'AI 综合评估', description: '对人 / 项目 / 部门做月周打分并发布排行' },
   { id: 'report_analyze', name: '日报/周报分析', description: '解析日报周报内容、提取工时与要点' },
   { id: 'task_decompose', name: 'AI 任务分解', description: '结合排期与 PBC 拆可执行任务' },
-  { id: 'office_plan', name: '到岗与实践计划', description: '结合实践学习计划展示到岗名单与考勤着色' },
 ];
 
 /** 易触发「发群/汇总」的提示词前缀（用于近似统计 AI 群侧工作量） */
