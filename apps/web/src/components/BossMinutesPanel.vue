@@ -1,8 +1,8 @@
 <template>
   <div class="bmp">
     <div class="muted tip">
-      从已关联的项目群 / 部门群 / 登记群拉取钉钉听记：默认收录摘要与行动项；会议有
-      <b>书书</b>参与时额外摘录其发言并打标。机密项目群同样同步。每条必显出处。
+      从已关联的项目群 / 部门群 / 登记群拉取钉钉听记：元数据在库，摘要与书书发言长文存 MinIO。
+      会议有 <b>书书</b> 时额外摘录其发言并打标；机密项目群同样同步；每条必显出处。
     </div>
 
     <div class="bar">
@@ -10,7 +10,7 @@
       <el-checkbox v-model="onlyShushu" @change="load">仅含书书发言</el-checkbox>
       <el-button size="small" :loading="loading" @click="load">刷新</el-button>
       <el-button type="primary" size="small" :loading="syncing" @click="runSync">同步近 {{ days }} 天</el-button>
-      <el-input-number v-model="days" size="small" :min="3" :max="60" />
+      <el-input-number v-model="days" size="small" :min="3" :max="420" />
       <el-button
         type="success"
         size="small"

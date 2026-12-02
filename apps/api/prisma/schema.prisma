@@ -2202,7 +2202,8 @@ model AiScoreDept {
 }
 
 // ========== 老板分身 · 钉钉会议纪要（听记）收录 ==========
-// 默认存摘要+行动项；会议有「书书」参与时额外拉逐字稿并摘录其发言
+// 元数据在库；长文（摘要 / 书书发言摘录）进 MinIO（与附件同桶）
+// 会议有「书书」参与时额外拉逐字稿并摘录其发言
 model BossMeetingMinutes {
   id               String    @id @default(cuid())
   taskUuid         String    @unique // 钉钉听记 ID
@@ -2211,19 +2212,23 @@ model BossMeetingMinutes {
   startAt          DateTime?
   endAt            DateTime?
   durationMs       Int?
-  summary          String? // 听记全文摘要（Markdown）
+  /** @deprecated 长文已迁 MinIO；仅迁移过渡期可读，新写入置空 */
+  summary          String?
+  summaryKey       String? // MinIO：boss-minutes/{taskUuid}/summary.md
   keywords         Json? // string[]
   actionItems      Json? // string[]
-  participantsText String? // 摘要里解析出的参与人原文
+  participantsText String? // 摘要里解析出的参与人原文（短）
   // 出处：已关联项目群 / 部门群 / 登记群；机密项目也同步
   sources          Json      @default("[]") // [{ type, id?, name, conversationId?, groupName? }]
   sourceLabel      String? // 展示用「项目「x」群 / 部门「y」群」
   matchConfidence  String    @default("unmatched") // confirmed | suspected | unmatched
   // 书书
   hasShushu        Boolean   @default(false)
-  shushuQuotes     Json? // [{ nickName, text, startMs? }]
+  /** @deprecated 同上，长文在 MinIO */
+  shushuQuotes     Json?
+  shushuQuotesKey  String? // MinIO：boss-minutes/{taskUuid}/shushu-quotes.json
   transcriptPulled Boolean   @default(false)
-  // AI 速览
+  // AI 速览（短文，仍放库）
   aiBrief          String?
   aiBriefAt        DateTime?
   syncedAt         DateTime  @default(now())

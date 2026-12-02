@@ -1,11 +1,12 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { CN_OFFSET_MS, fmtBeijingDate } from '../../common/beijing-time';
 import { PrismaService } from '../../common/prisma.service';
 import { AiService } from '../ai/ai.service';
+import { FilesService } from '../files/files.service';
 import { resolveDwsJs } from '../integrations/dingtalk-fetch.service';
 
 const execFileAsync = promisify(execFile);
@@ -32,7 +33,7 @@ type ShushuQuote = { nickName: string; text: string; startMs?: number };
 
 const SHUSHU_RE = /书书|舒舒/i;
 
-/** 老板分身：钉钉听记收录（摘要+行动项；书书参会则拉逐字稿并摘发言） */
+/** 老板分身：钉钉听记收录（元数据在库；摘要/书书摘录进 MinIO） */
 @Injectable()
 export class BossMinutesService {
   private readonly logger = new Logger(BossMinutesService.name);
@@ -43,12 +44,127 @@ export class BossMinutesService {
     private prisma: PrismaService,
     private config: ConfigService,
     private ai: AiService,
+    private files: FilesService,
   ) {
     this.dwsJs = resolveDwsJs(this.config.get<string>('DINGTALK_DWS_JS', ''));
   }
 
   private assertAdmin(role: string) {
     if (role !== Role.ADMIN) throw new BadRequestException('仅管理员可使用老板分身·会议纪要');
+  }
+
+  private summaryObjectKey(taskUuid: string) {
+    return `boss-minutes/${taskUuid}/summary.md`;
+  }
+
+  private quotesObjectKey(taskUuid: string) {
+    return `boss-minutes/${taskUuid}/shushu-quotes.json`;
+  }
+
+  /** 长文写入 MinIO；失败时回退把短截断写入库字段（不抛，保证同步可继续） */
+  private async putLongText(taskUuid: string, summary: string | null, quotes: ShushuQuote[]) {
+    let summaryKey: string | null = null;
+    let shushuQuotesKey: string | null = null;
+    let summaryFallback: string | null = null;
+    let quotesFallback: ShushuQuote[] | undefined;
+
+    if (summary && this.files.ready) {
+      try {
+        summaryKey = this.summaryObjectKey(taskUuid);
+        await this.files.putBuffer(summaryKey, Buffer.from(summary, 'utf8'), 'text/markdown; charset=utf-8');
+      } catch (e: any) {
+        this.logger.warn(`MinIO summary put fail ${taskUuid}: ${e?.message || e}`);
+        summaryKey = null;
+        summaryFallback = summary.slice(0, 20000);
+      }
+    } else if (summary) {
+      summaryFallback = summary.slice(0, 20000);
+    }
+
+    if (quotes.length && this.files.ready) {
+      try {
+        shushuQuotesKey = this.quotesObjectKey(taskUuid);
+        await this.files.putBuffer(
+          shushuQuotesKey,
+          Buffer.from(JSON.stringify(quotes), 'utf8'),
+          'application/json; charset=utf-8',
+        );
+      } catch (e: any) {
+        this.logger.warn(`MinIO quotes put fail ${taskUuid}: ${e?.message || e}`);
+        shushuQuotesKey = null;
+        quotesFallback = quotes.slice(0, 50);
+      }
+    } else if (quotes.length) {
+      quotesFallback = quotes.slice(0, 50);
+    }
+
+    return { summaryKey, shushuQuotesKey, summaryFallback, quotesFallback };
+  }
+
+  private async loadSummaryText(row: {
+    taskUuid: string;
+    summary?: string | null;
+    summaryKey?: string | null;
+  }): Promise<string> {
+    if (row.summaryKey && this.files.ready) {
+      const buf = await this.files.download(row.summaryKey);
+      if (buf) return buf.toString('utf8');
+    }
+    return String(row.summary || '');
+  }
+
+  private async loadQuotes(row: {
+    taskUuid: string;
+    shushuQuotes?: any;
+    shushuQuotesKey?: string | null;
+  }): Promise<ShushuQuote[]> {
+    if (row.shushuQuotesKey && this.files.ready) {
+      const buf = await this.files.download(row.shushuQuotesKey);
+      if (buf) {
+        try {
+          const parsed = JSON.parse(buf.toString('utf8'));
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          /* fallthrough */
+        }
+      }
+    }
+    return Array.isArray(row.shushuQuotes) ? (row.shushuQuotes as ShushuQuote[]) : [];
+  }
+
+  /** 把库内遗留长文迁到 MinIO 并清空库字段 */
+  async migrateInlineToMinio() {
+    // 宽查后在内存过滤（Json 字段的 null 过滤在 Prisma 类型上易踩坑）
+    const rows = await this.prisma.bossMeetingMinutes.findMany({
+      where: { OR: [{ summaryKey: null }, { shushuQuotesKey: null }] },
+      take: 500,
+    });
+    let moved = 0;
+    for (const row of rows) {
+      const needSummary = !!row.summary && !row.summaryKey;
+      const needQuotes = Array.isArray(row.shushuQuotes) && (row.shushuQuotes as any[]).length > 0 && !row.shushuQuotesKey;
+      if (!needSummary && !needQuotes) continue;
+      const summary = needSummary ? row.summary || null : null;
+      const quotes = needQuotes
+        ? (Array.isArray(row.shushuQuotes) ? (row.shushuQuotes as ShushuQuote[]) : [])
+        : [];
+      const put = await this.putLongText(row.taskUuid, summary, quotes);
+      await this.prisma.bossMeetingMinutes.update({
+        where: { id: row.id },
+        data: {
+          summaryKey: put.summaryKey || row.summaryKey,
+          shushuQuotesKey: put.shushuQuotesKey || row.shushuQuotesKey,
+          summary: put.summaryKey ? null : put.summaryFallback,
+          shushuQuotes: put.shushuQuotesKey
+            ? Prisma.DbNull
+            : put.quotesFallback
+              ? (put.quotesFallback as any)
+              : undefined,
+        },
+      });
+      moved++;
+    }
+    return { moved, scanned: rows.length };
   }
 
   private async dwsJson(args: string[]): Promise<any> {
@@ -332,7 +448,8 @@ export class BossMinutesService {
     this.assertAdmin(me.role);
     if (this.syncing) throw new BadRequestException('同步进行中，请稍候');
     this.syncing = true;
-    const days = Math.min(Math.max(Number(opts.days) || 14, 1), 60);
+    // 最长约 14 个月，便于「整年收录」（如 2026 全年）
+    const days = Math.min(Math.max(Number(opts.days) || 14, 1), 420);
     const stats = {
       listed: 0,
       upserted: 0,
@@ -344,12 +461,19 @@ export class BossMinutesService {
     };
     try {
       if (!this.dwsJs) throw new BadRequestException('未找到 dws CLI');
+      // 先迁已有库内长文 → MinIO
+      try {
+        const mig = await this.migrateInlineToMinio();
+        if (mig.moved) this.logger.log(`migrated ${mig.moved}/${mig.scanned} minutes blobs to MinIO`);
+      } catch (e: any) {
+        this.logger.warn(`migrateInlineToMinio: ${e?.message || e}`);
+      }
       const sources = await this.listBoundSources();
       stats.boundGroups = sources.length;
       const list = await this.listRecentMinutes(days);
       stats.listed = list.length;
 
-      for (const lite of list.slice(0, 80)) {
+      for (const lite of list.slice(0, 500)) {
         try {
           const detail = await this.fetchDetail(lite.taskUuid);
           const title = detail.title || lite.title;
@@ -368,64 +492,45 @@ export class BossMinutesService {
             const tr = await this.fetchShushuQuotes(lite.taskUuid);
             shushuQuotes = tr.quotes;
             transcriptPulled = tr.pulled;
-            if (shushuQuotes.length) stats.withShushu++;
-            // 参会探测为真但没摘到句：仍标记 hasShushu
-            if (!shushuQuotes.length) stats.withShushu++;
+            stats.withShushu++;
           }
+
+          const put = await this.putLongText(lite.taskUuid, detail.summary, shushuQuotes);
+          const sourcesJson = matched.map((s) => ({
+            type: s.type,
+            id: s.id,
+            name: s.name,
+            conversationId: s.conversationId,
+            groupName: s.groupName,
+            confidential: s.confidential,
+          }));
+          const meta = {
+            title,
+            url: detail.url || lite.url || null,
+            startAt: detail.startAt || (lite.startTime ? new Date(lite.startTime) : null),
+            endAt: detail.endAt || (lite.endTime ? new Date(lite.endTime) : null),
+            durationMs: detail.durationMs,
+            summaryKey: put.summaryKey,
+            summary: put.summaryKey ? null : put.summaryFallback,
+            keywords: detail.keywords,
+            actionItems: detail.actionItems,
+            participantsText: detail.participantsText,
+            sources: sourcesJson,
+            sourceLabel: this.sourceLabel(matched),
+            matchConfidence: confidence,
+            hasShushu,
+            shushuQuotesKey: put.shushuQuotesKey,
+            shushuQuotes: put.shushuQuotesKey
+              ? Prisma.DbNull
+              : ((put.quotesFallback as any) ?? Prisma.DbNull),
+            transcriptPulled,
+            syncedAt: new Date(),
+          };
 
           await this.prisma.bossMeetingMinutes.upsert({
             where: { taskUuid: lite.taskUuid },
-            create: {
-              taskUuid: lite.taskUuid,
-              title,
-              url: detail.url || lite.url || null,
-              startAt: detail.startAt || (lite.startTime ? new Date(lite.startTime) : null),
-              endAt: detail.endAt || (lite.endTime ? new Date(lite.endTime) : null),
-              durationMs: detail.durationMs,
-              summary: detail.summary,
-              keywords: detail.keywords,
-              actionItems: detail.actionItems,
-              participantsText: detail.participantsText,
-              sources: matched.map((s) => ({
-                type: s.type,
-                id: s.id,
-                name: s.name,
-                conversationId: s.conversationId,
-                groupName: s.groupName,
-                confidential: s.confidential,
-              })),
-              sourceLabel: this.sourceLabel(matched),
-              matchConfidence: confidence,
-              hasShushu,
-              shushuQuotes: shushuQuotes.length ? shushuQuotes : undefined,
-              transcriptPulled,
-              syncedAt: new Date(),
-            },
-            update: {
-              title,
-              url: detail.url || lite.url || null,
-              startAt: detail.startAt || (lite.startTime ? new Date(lite.startTime) : null),
-              endAt: detail.endAt || (lite.endTime ? new Date(lite.endTime) : null),
-              durationMs: detail.durationMs,
-              summary: detail.summary,
-              keywords: detail.keywords,
-              actionItems: detail.actionItems,
-              participantsText: detail.participantsText,
-              sources: matched.map((s) => ({
-                type: s.type,
-                id: s.id,
-                name: s.name,
-                conversationId: s.conversationId,
-                groupName: s.groupName,
-                confidential: s.confidential,
-              })),
-              sourceLabel: this.sourceLabel(matched),
-              matchConfidence: confidence,
-              hasShushu,
-              shushuQuotes: shushuQuotes.length ? shushuQuotes : undefined,
-              transcriptPulled,
-              syncedAt: new Date(),
-            },
+            create: { taskUuid: lite.taskUuid, ...meta },
+            update: meta,
           });
           stats.upserted++;
         } catch (e: any) {
@@ -502,7 +607,19 @@ export class BossMinutesService {
     this.assertAdmin(me.role);
     const row = await this.prisma.bossMeetingMinutes.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('纪要不存在');
-    return row;
+    const [summary, shushuQuotes] = await Promise.all([
+      this.loadSummaryText(row),
+      this.loadQuotes(row),
+    ]);
+    return {
+      ...row,
+      summary,
+      shushuQuotes,
+      storage: {
+        summaryInMinio: !!row.summaryKey,
+        quotesInMinio: !!row.shushuQuotesKey,
+      },
+    };
   }
 
   /** AI 速览：单条或批量 */
@@ -513,25 +630,27 @@ export class BossMinutesService {
     const rows = await this.prisma.bossMeetingMinutes.findMany({ where: { id: { in: ids } } });
     if (!rows.length) throw new BadRequestException('未找到纪要');
 
-    const pack = rows
-      .map((r, i) => {
-        const actions = Array.isArray(r.actionItems) ? (r.actionItems as string[]).join('\n- ') : '';
-        const quotes = Array.isArray(r.shushuQuotes)
-          ? (r.shushuQuotes as ShushuQuote[]).map((q) => `书书：${q.text}`).join('\n')
-          : '';
-        return [
+    const packs: string[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const actions = Array.isArray(r.actionItems) ? (r.actionItems as string[]).join('\n- ') : '';
+      const [summary, quotesArr] = await Promise.all([this.loadSummaryText(r), this.loadQuotes(r)]);
+      const quotes = quotesArr.map((q) => `书书：${q.text}`).join('\n');
+      packs.push(
+        [
           `### ${i + 1}. ${r.title}`,
           `出处：${r.sourceLabel || '未知'}`,
           `时间：${r.startAt ? fmtBeijingDate(r.startAt) : '—'}`,
           r.hasShushu ? '【含书书发言】' : '',
-          `摘要：\n${(r.summary || '').slice(0, 6000)}`,
+          `摘要：\n${summary.slice(0, 6000)}`,
           actions ? `行动项：\n- ${actions}` : '',
           quotes ? `书书发言摘录：\n${quotes.slice(0, 4000)}` : '',
         ]
           .filter(Boolean)
-          .join('\n');
-      })
-      .join('\n\n');
+          .join('\n'),
+      );
+    }
+    const pack = packs.join('\n\n');
 
     let brief = '';
     try {

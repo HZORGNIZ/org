@@ -115,6 +115,13 @@ export class FilesService implements OnModuleInit {
     return key;
   }
 
+  /** Buffer 写入（纪要摘要等中等文本） */
+  async putBuffer(key: string, buf: Buffer, mimeType: string) {
+    if (!this.client) throw new Error('对象存储未初始化');
+    await this.client.putObject(this.bucket, key, buf, buf.length, { 'Content-Type': mimeType });
+    return key;
+  }
+
   /** 流式读取对象（供下载代理；对象不存在/服务不可用时抛错由调用方处理） */
   async getStream(key: string): Promise<Readable | null> {
     if (!this.client) return null;

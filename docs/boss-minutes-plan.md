@@ -14,7 +14,13 @@
 
 已关联群均收录：项目群、部门会议默认群、AiNotifyGroup；每条必显出处（项目/部门/群名）。
 
+## 存储（已确认）
+
+- **Postgres**：标题、时间、出处、关键词、行动项、书书标记、AI 速览短文。
+- **MinIO**（与附件同桶）：`boss-minutes/{taskUuid}/summary.md`、`…/shushu-quotes.json`。
+- 完整逐字稿默认不落库，按需从钉钉现拉。
+
 ## 书书规则（硬性）
 
-- 参会人或逐字稿发言人匹配「书书」→ `hasShushuSpeech=true`，并保存 `shushuQuotes[]`。
+- 参会人或逐字稿发言人匹配「书书」→ `hasShushu=true`，摘录写入 MinIO 并打标。
 - UI 醒目标记，便于老板分身训练时优先消费。
