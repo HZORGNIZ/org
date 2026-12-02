@@ -1383,6 +1383,11 @@ export const aiMgmtApi = {
   taskDecomposeOptions: () => api.get<any>('/ai-mgmt/task-decompose/options'),
   /** AI 排期健康扫描 */
   scheduleOverview: (params?: { issue?: string; q?: string }) => api.get<any>('/ai-mgmt/schedule-overview', params),
+  /** AI 一键排期预览 / 确认写入 */
+  scheduleAutoPreview: (data: { projectIds: string[]; notes?: string; replace?: boolean }) =>
+    api.post<any>('/ai-mgmt/schedule-auto/preview', data),
+  scheduleAutoCommit: (data: { proposals: any[] }) => api.post<any>('/ai-mgmt/schedule-auto/commit', data),
+
   /** 任务缺口扫描 */
   taskGaps: (params?: { scope?: 'project' | 'department'; threshold?: number; onlySparse?: boolean; q?: string }) =>
     api.get<any>('/ai-mgmt/task-gaps', params),

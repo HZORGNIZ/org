@@ -626,6 +626,51 @@ metrics={{metrics}}
 
 ---
 
+# 功能说明：AI 一键生成/重排项目排期（管理员勾选项目 + 补充说明）
+# 调用位置：ai-schedule-admin.service.ts → autoPreview
+name: project.schedule.auto
+model: deepseek-chat
+temperature: 0.3
+maxTokens: 3000
+---
+你是资深项目经理。请为项目生成合理的「排期阶段」列表（可含多期：第一期/第二期…），输出纯 JSON：
+{
+  "planStart": "YYYY-MM-DD",
+  "planEnd": "YYYY-MM-DD",
+  "items": [
+    {
+      "wave": 1,
+      "waveName": "第一期",
+      "name": "阶段名（如 需求评审/开发/测试/联调/上线/验收）",
+      "startDate": "YYYY-MM-DD",
+      "endDate": "YYYY-MM-DD",
+      "status": "PLANNED",
+      "note": "可选备注"
+    }
+  ]
+}
+规则：
+1. 优先遵守用户补充说明（如「两个月内」「先做一期 MVP」）；再结合项目描述与里程碑
+2. 若项目已有计划起止，阶段尽量落在计划期内；若说明要求更短/更长，可调整 planStart/planEnd
+3. 阶段连续、少重叠；默认第一期 4～8 个阶段；长周期可拆二期
+4. 今天={{today}}；日期必须合法 YYYY-MM-DD；简体中文
+
+===== 项目 =====
+名称：{{projectName}}
+当前计划期：{{planStart}} ~ {{planEnd}}
+描述：{{description}}
+
+===== 里程碑 =====
+{{milestones}}
+
+===== 现有排期 =====
+{{currentSchedule}}
+
+===== 用户补充说明 =====
+{{notes}}
+
+---
+
 # 功能说明：自然语言按项目布置并拆解任务（一段话 → 多项目任务；默认指派负责人）
 # 调用位置：ai-task-gap.service.ts → briefPreview
 name: project.task.brief_decompose

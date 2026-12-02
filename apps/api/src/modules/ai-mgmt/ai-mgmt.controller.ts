@@ -206,6 +206,20 @@ export class AiMgmtController {
     return this.scheduleAdmin.overview({ issue, q });
   }
 
+  /** AI 一键排期预览（勾选项目 + 补充说明） */
+  @Post('schedule-auto/preview')
+  scheduleAutoPreview(
+    @Body() body: { projectIds?: string[]; notes?: string; replace?: boolean },
+  ) {
+    return this.scheduleAdmin.autoPreview(body || {});
+  }
+
+  /** AI 一键排期确认写入 */
+  @Post('schedule-auto/commit')
+  scheduleAutoCommit(@Body() body: { proposals?: any[] }) {
+    return this.scheduleAdmin.autoCommit(body || {});
+  }
+
   // ---- AI 管理 PBC ----
   @Get('pbc/options')
   pbcOptions() {
