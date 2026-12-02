@@ -176,7 +176,7 @@ export class AiMgmtController {
     return this.taskGap.remind(body || {});
   }
 
-  /** 自然语言布置：一段话 → 多项目任务预览（负责人 / 项目全员自选） */
+  /** 自然语言布置：一段话 → 多项目任务预览（负责人 / 项目全员每人一条） */
   @Post('task-decompose/brief-preview')
   taskBriefPreview(
     @CurrentUser() me: CurrentUserPayload,

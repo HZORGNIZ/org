@@ -64,7 +64,7 @@
       <!-- 自然语言布置 -->
       <el-tab-pane label="AI布置拆解" name="brief">
         <div class="muted tip">
-          写一段话说明给哪些项目布置什么任务；AI 自动拆解。指派可选「项目负责人」或「项目全员」（预览里自己改选）。确认后写入任务看板。
+          写一段话说明给哪些项目布置什么任务；AI 自动拆解。选「项目全员」时，同一任务会给该项目每位成员各生成一条；确认后写入任务看板。
         </div>
         <el-input
           v-model="brief"
@@ -78,7 +78,7 @@
           <span class="muted">指派给</span>
           <el-radio-group v-model="assignMode" size="small">
             <el-radio-button value="owner">默认项目负责人</el-radio-button>
-            <el-radio-button value="members">项目全员（自己选）</el-radio-button>
+            <el-radio-button value="members">项目全员（每人一条）</el-radio-button>
           </el-radio-group>
           <el-button type="primary" :loading="briefLoading" @click="runBrief">AI 拆解预览</el-button>
           <el-button type="success" :disabled="!briefTasks.length" :loading="commitLoading" @click="commitTasks">
@@ -94,7 +94,7 @@
                 size="small"
                 filterable
                 clearable
-                :placeholder="assignMode === 'members' ? '请选择成员' : '负责人'"
+                placeholder="成员"
                 @change="(id: string) => syncName(row, id)"
               >
                 <el-option
@@ -171,7 +171,7 @@ const remindConvs = ref<string[]>([]);
 const remindSending = ref(false);
 
 const brief = ref('');
-/** owner=默认负责人；members=项目全员，预览里自己选 */
+/** owner=默认负责人；members=项目全员，同一任务每人一条 */
 const assignMode = ref<'owner' | 'members'>('owner');
 const briefLoading = ref(false);
 const commitLoading = ref(false);
@@ -267,18 +267,12 @@ async function runBrief() {
       assignMode: assignMode.value,
       assignToOwner: assignMode.value === 'owner',
     });
-    briefTasks.value = (data.tasks || []).map((t: any) => {
-      // 全员模式：若服务端未指定或只落了负责人，清空方便自己选（仍可改下拉）
-      if (assignMode.value === 'members' && data.clearAssignee) {
-        return { ...t, assigneeId: t.assigneeId || '', assigneeName: t.assigneeName || '' };
-      }
-      return t;
-    });
+    briefTasks.value = data.tasks || [];
     membersByProject.value = data.membersByProject || {};
     unmatched.value = data.unmatched || [];
     ElMessage.success(
       assignMode.value === 'members'
-        ? `预览 ${briefTasks.value.length} 条，请在「指派给」中为每条选择成员`
+        ? `预览 ${briefTasks.value.length} 条（全员每人一条${data.templateCount ? `，模板 ${data.templateCount} 个` : ''}）`
         : `预览 ${briefTasks.value.length} 条`,
     );
   } finally {

@@ -671,8 +671,9 @@ maxTokens: 3000
 
 ---
 
-# 功能说明：自然语言按项目布置并拆解任务（一段话 → 多项目任务；默认指派负责人）
+# 功能说明：自然语言按项目布置并拆解任务（一段话 → 多项目任务；负责人或全员每人一条）
 # 调用位置：ai-task-gap.service.ts → briefPreview
+# 说明：assignMode=members 时由服务端把同一任务模板复制给项目每位成员，AI 只需输出任务内容模板
 name: project.task.brief_decompose
 model: deepseek-chat
 temperature: 0.3
@@ -686,8 +687,8 @@ maxTokens: 3500
     {
       "projectId": "必须来自清单 id",
       "projectName": "清单中的名称",
-      "assigneeId": "成员 id（可空）",
-      "assigneeName": "成员姓名（可空）",
+      "assigneeId": "成员 id（可空；全员模式请留空）",
+      "assigneeName": "成员姓名（可空；全员模式请留空）",
       "title": "短标题（动词开头）",
       "description": "说明与验收（1-3 句）",
       "dueDate": "YYYY-MM-DD 或 null",
@@ -696,7 +697,7 @@ maxTokens: 3500
   ],
   "unmatched": ["未能匹配的项目名或意图"]
 }
-规则：只使用清单内项目与全员；禁止编造人员；任务可执行、不要过碎；简体中文。
+规则：只使用清单内项目与全员；禁止编造人员；任务可执行、不要过碎；简体中文；全员模式同一事项只输出一条模板。
 
 ===== 项目清单 =====
 {{catalog}}

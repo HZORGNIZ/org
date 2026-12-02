@@ -355,7 +355,8 @@ export class AiTaskGapService {
 
   /**
    * 自然语言布置：一段话说明给哪些项目布置什么任务 → AI 拆解
-   * assignMode=owner 默认项目负责人；members 项目全员，预览里由管理员自选
+   * assignMode=owner 默认项目负责人；
+   * members=项目全员：同一任务内容给每位成员各生成一条（不是手动逐条选人）
    */
   async briefPreview(
     me: CurrentUserPayload,
@@ -409,7 +410,7 @@ export class AiTaskGapService {
     const assignHint =
       assignMode === 'owner'
         ? '指派规则：每条任务默认指派给该项目负责人（owner）；assigneeId/assigneeName 填负责人。'
-        : '指派规则：可在项目全员中分配；若用户未点名具体人，assigneeId/assigneeName 可留空，由管理员在预览里自选。尽量在成员间均衡，不要全堆给负责人。';
+        : '指派规则：只输出任务内容（title/description/dueDate/priority），assigneeId/assigneeName 一律留空。系统会把同一条任务复制给该项目每一位成员各一条，不要按人拆多条、也不要只写负责人。同一项目相同事项只输出一条任务模板即可。';
 
     let parsed: any = null;
     try {
@@ -427,8 +428,10 @@ export class AiTaskGapService {
 
     const byId = new Map(projects.map((p) => [p.id, p]));
     const byName = new Map(projects.map((p) => [p.name.trim().toLowerCase(), p]));
-    const tasks: ProposedTask[] = [];
+    /** 任务模板（全员模式尚未按人展开） */
+    const templates: ProposedTask[] = [];
     const aiTasks = Array.isArray(parsed?.tasks) ? parsed.tasks : [];
+    const seenTemplate = new Set<string>();
 
     for (const t of aiTasks.slice(0, 80)) {
       let p = byId.get(String(t.projectId || ''));
@@ -442,28 +445,22 @@ export class AiTaskGapService {
       if (!p) continue;
       const members = projectMembers(p);
       const owner = members.find((m) => m.id === p!.ownerId) || members[0];
+      const title = String(t.title || '').trim().slice(0, 80);
+      if (!title) continue;
+      // 全员模式：按 项目+标题 去重，避免 AI 按人重复输出同一事项
+      const tplKey = `${p.id}::${title}`;
+      if (assignMode === 'members' && seenTemplate.has(tplKey)) continue;
+      seenTemplate.add(tplKey);
+
       let assigneeId = '';
       let assigneeName = '';
       if (assignToOwner) {
         assigneeId = owner?.id || '';
         assigneeName = owner?.name || '';
-      } else {
-        // 全员模式：优先用 AI 指定的成员；对不上则留空，前端自选
-        const byAid = t.assigneeId ? members.find((m) => m.id === t.assigneeId) : null;
-        const byAname = t.assigneeName
-          ? members.find((m) => m.name === String(t.assigneeName).trim())
-          : null;
-        const hit = byAid || byAname;
-        if (hit) {
-          assigneeId = hit.id;
-          assigneeName = hit.name;
-        }
       }
-      const title = String(t.title || '').trim().slice(0, 80);
-      if (!title) continue;
       const pri = String(t.priority || 'MEDIUM').toUpperCase();
-      tasks.push({
-        key: `brief-${p.id}-${tasks.length}`,
+      templates.push({
+        key: `brief-${p.id}-${templates.length}`,
         projectId: p.id,
         projectName: p.name,
         assigneeId,
@@ -477,11 +474,11 @@ export class AiTaskGapService {
     }
 
     // AI 失败时兜底：从 brief 里用项目名硬匹配
-    if (!tasks.length) {
+    if (!templates.length) {
       for (const p of projects) {
         if (!brief.includes(p.name)) continue;
         const ownerName = p.owner?.name || '负责人';
-        tasks.push({
+        templates.push({
           key: `brief-fallback-${p.id}`,
           projectId: p.id,
           projectName: p.name,
@@ -496,8 +493,35 @@ export class AiTaskGapService {
       }
     }
 
-    if (!tasks.length) {
+    if (!templates.length) {
       throw new BadRequestException('未能从说明中匹配到项目，请写清项目全名后再试');
+    }
+
+    // 全员模式：同一任务内容 → 每位成员各一条
+    let tasks: ProposedTask[] = templates;
+    if (assignMode === 'members') {
+      const expanded: ProposedTask[] = [];
+      for (const tpl of templates) {
+        const p = byId.get(tpl.projectId);
+        if (!p) continue;
+        const members = projectMembers(p);
+        if (!members.length) continue;
+        for (const m of members) {
+          expanded.push({
+            ...tpl,
+            key: `brief-${tpl.projectId}-${m.id}-${expanded.length}`,
+            assigneeId: m.id,
+            assigneeName: m.name,
+          });
+          if (expanded.length >= 300) break;
+        }
+        if (expanded.length >= 300) break;
+      }
+      tasks = expanded;
+    }
+
+    if (!tasks.length) {
+      throw new BadRequestException('未能生成可指派任务（项目可能没有成员）');
     }
 
     const membersByProject: Record<string, Array<{ id: string; name: string }>> = {};
@@ -511,8 +535,10 @@ export class AiTaskGapService {
       month,
       assignMode,
       assignToOwner,
-      /** 前端：全员模式时提示用户自选 */
-      clearAssignee: assignMode === 'members',
+      /** 兼容旧前端字段：全员已自动展开，无需清空指派人 */
+      clearAssignee: false,
+      expandedPerMember: assignMode === 'members',
+      templateCount: templates.length,
       unmatched: Array.isArray(parsed?.unmatched) ? parsed.unmatched : [],
       meta: {
         month,
