@@ -40,10 +40,10 @@
         </el-radio-button>
       </el-radio-group>
       <el-input
-        v-if="editable && !editing"
+        v-if="editable && !editing && waveItems.length"
         v-model="waveNameDraft"
         size="small"
-        style="width: 120px"
+        class="wave-name-input"
         maxlength="20"
         placeholder="期名"
         @change="renameWave"
@@ -51,28 +51,40 @@
     </div>
 
     <div v-if="!editing && !waveItems.length" class="muted empty">
-      {{ activeWaveName }}还没有排期阶段。可「一键生成本期标准阶段」，或添加第二期/第三期分别排期。
+      <template v-if="editable">
+        {{ activeWaveName }}还没有排期阶段。可「一键生成本期标准阶段」，或点「手动添加阶段」填写。
+      </template>
+      <template v-else>
+        {{ activeWaveName }}还没有排期阶段。仅项目负责人或管理员可编辑排期。
+      </template>
     </div>
 
     <div v-else-if="!editing" class="psc-list">
       <div
         v-for="(it, i) in waveItems"
-        :key="it.id"
+        :key="it.id || i"
         class="psc-row"
-        :class="[`is-${it.status.toLowerCase()}`, { 'is-dragging': dragFrom === i }]"
-        :draggable="editable && !reorderSaving"
-        @dragstart="onRowDragStart(i)"
+        :class="[`is-${(it.status || 'PLANNED').toLowerCase()}`, { 'is-dragging': dragFrom === i }]"
         @dragover.prevent
         @drop.prevent="onRowDrop(i)"
         @dragend="dragFrom = -1"
       >
         <div class="psc-line">
-          <span v-if="editable" class="psc-drag" title="拖动调整顺序"><el-icon><Rank /></el-icon></span>
+          <span
+            v-if="editable"
+            class="psc-drag"
+            draggable="true"
+            title="拖动调整顺序"
+            @dragstart.stop="onRowDragStart(i)"
+          >
+            <el-icon><Rank /></el-icon>
+          </span>
           <span class="psc-no">{{ i + 1 }}</span>
           <span class="psc-name" :title="it.name">{{ it.name }}</span>
           <el-tag size="small" :type="tagType(it)" effect="plain" class="psc-tag">{{ statusText(it) }}</el-tag>
           <span class="psc-range">{{ it.startDate }} ~ {{ it.endDate }}</span>
           <span class="psc-days">{{ it.days }} 天</span>
+          <el-button v-if="editable" text type="primary" size="small" @click="startEdit">编辑</el-button>
         </div>
         <div class="psc-track">
           <div class="psc-bar" :style="barStyle(it)"></div>
@@ -88,16 +100,30 @@
     <div v-else class="psc-edit">
       <div
         v-for="(row, i) in draft"
-        :key="i"
+        :key="row._key"
         class="psc-edit-row"
         :class="{ 'is-dragging': dragFrom === i }"
         @dragover.prevent
         @drop.prevent="onDraftDrop(i)"
         @dragend="dragFrom = -1"
       >
-        <span class="psc-drag" draggable="true" title="拖动调整顺序" @dragstart="onDraftDragStart(i)"><el-icon><Rank /></el-icon></span>
+        <span
+          class="psc-drag"
+          draggable="true"
+          title="拖动调整顺序"
+          @dragstart.stop="onDraftDragStart(i)"
+        >
+          <el-icon><Rank /></el-icon>
+        </span>
         <span class="psc-no">{{ i + 1 }}</span>
-        <el-input v-model="row.name" size="small" placeholder="阶段名（如 需求评审）" class="pe-name" maxlength="40" />
+        <el-input
+          v-model="row.name"
+          size="small"
+          placeholder="阶段名（如 需求评审）"
+          class="pe-name"
+          maxlength="40"
+          @mousedown.stop
+        />
         <el-date-picker
           v-model="row.startDate"
           type="date"
@@ -105,6 +131,8 @@
           value-format="YYYY-MM-DD"
           placeholder="开始"
           class="pe-date"
+          :teleported="true"
+          @mousedown.stop
         />
         <span class="pe-sep">~</span>
         <el-date-picker
@@ -114,16 +142,25 @@
           value-format="YYYY-MM-DD"
           placeholder="结束"
           class="pe-date"
+          :teleported="true"
+          @mousedown.stop
         />
-        <el-select v-model="row.status" size="small" class="pe-status">
+        <el-select v-model="row.status" size="small" class="pe-status" @mousedown.stop>
           <el-option label="未开始" value="PLANNED" />
           <el-option label="进行中" value="DOING" />
           <el-option label="已完成" value="DONE" />
         </el-select>
-        <el-input v-model="row.note" size="small" placeholder="交付物/备注（可选）" class="pe-note" maxlength="200" />
-        <el-button text type="danger" size="small" @click="draft.splice(i, 1)">删除</el-button>
+        <el-input
+          v-model="row.note"
+          size="small"
+          placeholder="交付物/备注（可选）"
+          class="pe-note"
+          maxlength="200"
+          @mousedown.stop
+        />
+        <el-button text type="danger" size="small" @click="removeDraft(i)">删除</el-button>
       </div>
-      <div v-if="!draft.length" class="muted empty">还没有阶段，点上方「＋ 添加阶段」或「一键生成本期标准阶段」</div>
+      <div v-if="!draft.length" class="muted empty">还没有阶段，点上方「＋ 添加阶段」或先取消再「一键生成本期标准阶段」</div>
       <div class="muted psc-tip">保存会更新本期阶段，并保留其它期的排期。</div>
     </div>
   </div>
@@ -135,6 +172,15 @@ import { ElMessage } from 'element-plus';
 import { Rank } from '@element-plus/icons-vue';
 import { projectsApi } from '../api';
 
+type DraftRow = {
+  _key: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  status: string;
+  note: string;
+};
+
 const props = withDefaults(defineProps<{ projectId: string; canEdit?: boolean }>(), { canEdit: false });
 
 const STD_STAGES = ['需求评审', '开发', '测试', '联调', '上线', '验收'];
@@ -143,9 +189,14 @@ const loading = ref(false);
 const saving = ref(false);
 const editing = ref(false);
 const data = ref<any>({ items: [], waves: [], summary: {} });
-const draft = ref<{ name: string; startDate: string; endDate: string; status: string; note: string }[]>([]);
+const draft = ref<DraftRow[]>([]);
 const activeWave = ref(1);
 const waveNameDraft = ref('第一期');
+let draftKeySeq = 0;
+function nextDraftKey() {
+  draftKeySeq += 1;
+  return `d-${Date.now()}-${draftKeySeq}`;
+}
 
 const allItems = computed<any[]>(() => data.value.items || []);
 const waves = computed(() => {
@@ -218,6 +269,18 @@ function tagType(it: any) {
   return it.status === 'DONE' ? 'success' : it.status === 'DOING' ? 'primary' : 'info';
 }
 
+function toPayloadItem(r: any, wave: number, waveName: string) {
+  return {
+    name: r.name,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    status: r.status,
+    note: r.note || null,
+    wave,
+    waveName,
+  };
+}
+
 async function load() {
   if (!props.projectId) return;
   loading.value = true;
@@ -240,12 +303,16 @@ function onWaveChange() {
 
 function startEdit() {
   draft.value = waveItems.value.map((it: any) => ({
-    name: it.name,
-    startDate: it.startDate,
-    endDate: it.endDate,
-    status: it.status,
+    _key: nextDraftKey(),
+    name: it.name || '',
+    startDate: it.startDate || '',
+    endDate: it.endDate || '',
+    status: it.status || 'PLANNED',
     note: it.note || '',
   }));
+  if (!draft.value.length) {
+    addRow();
+  }
   editing.value = true;
 }
 
@@ -257,7 +324,14 @@ function fillTemplate() {
   draft.value = STD_STAGES.map((name, i) => {
     const s = addDays(start, Math.floor((i * total) / n));
     const e = i === n - 1 ? addDays(start, total - 1) : addDays(start, Math.floor(((i + 1) * total) / n) - 1);
-    return { name, startDate: s, endDate: e < s ? s : e, status: 'PLANNED', note: '' };
+    return {
+      _key: nextDraftKey(),
+      name,
+      startDate: s,
+      endDate: e < s ? s : e,
+      status: 'PLANNED',
+      note: '',
+    };
   });
   editing.value = true;
 }
@@ -265,7 +339,18 @@ function fillTemplate() {
 function addRow() {
   const last = draft.value[draft.value.length - 1];
   const s = last?.endDate || data.value.startDate || data.value.today || new Date().toISOString().slice(0, 10);
-  draft.value.push({ name: '', startDate: s, endDate: last?.endDate || s, status: 'PLANNED', note: '' });
+  draft.value.push({
+    _key: nextDraftKey(),
+    name: '',
+    startDate: s,
+    endDate: last?.endDate || s,
+    status: 'PLANNED',
+    note: '',
+  });
+}
+
+function removeDraft(i: number) {
+  draft.value.splice(i, 1);
 }
 
 function cancelEdit() {
@@ -278,18 +363,11 @@ async function addWave() {
   const max = Math.max(0, ...waves.value.map((w: any) => w.wave));
   if (max >= 8) return ElMessage.warning('最多 8 期');
   const next = max + 1;
-  // 用一条占位阶段创建新期（用户可立刻编辑）
   const start = data.value.startDate || data.value.today || new Date().toISOString().slice(0, 10);
   const payload = [
-    ...allItems.value.map((r: any) => ({
-      name: r.name,
-      startDate: r.startDate,
-      endDate: r.endDate,
-      status: r.status,
-      note: r.note || null,
-      wave: r.wave || 1,
-      waveName: r.waveName || `第${r.wave || 1}期`,
-    })),
+    ...allItems.value.map((r: any) =>
+      toPayloadItem(r, r.wave || 1, r.waveName || `第${r.wave || 1}期`),
+    ),
     {
       name: '阶段规划',
       startDate: start,
@@ -316,16 +394,17 @@ async function addWave() {
 async function renameWave() {
   const name = waveNameDraft.value.trim();
   if (!name) return;
-  const payload = allItems.value.map((r: any) => ({
-    name: r.name,
-    startDate: r.startDate,
-    endDate: r.endDate,
-    status: r.status,
-    note: r.note || null,
-    wave: r.wave || 1,
-    waveName: (r.wave || 1) === activeWave.value ? name : r.waveName || `第${r.wave || 1}期`,
-  }));
-  if (!payload.length) return;
+  const payload = allItems.value.map((r: any) =>
+    toPayloadItem(
+      r,
+      r.wave || 1,
+      (r.wave || 1) === activeWave.value ? name : r.waveName || `第${r.wave || 1}期`,
+    ),
+  );
+  if (!payload.length) {
+    ElMessage.info('请先添加阶段后再改期名');
+    return;
+  }
   try {
     data.value = await projectsApi.saveSchedule(props.projectId, payload);
     ElMessage.success('期名已更新');
@@ -338,36 +417,21 @@ const dragFrom = ref(-1);
 const reorderSaving = ref(false);
 
 function onRowDragStart(i: number) {
+  if (reorderSaving.value) return;
   dragFrom.value = i;
 }
 
 async function onRowDrop(target: number) {
   const from = dragFrom.value;
   dragFrom.value = -1;
-  if (from < 0 || from === target) return;
+  if (from < 0 || from === target || reorderSaving.value) return;
   const cur = [...waveItems.value];
   const [moved] = cur.splice(from, 1);
   cur.splice(target, 0, moved);
   const others = allItems.value.filter((x) => (x.wave || 1) !== activeWave.value);
   const payload = [
-    ...others.map((r: any) => ({
-      name: r.name,
-      startDate: r.startDate,
-      endDate: r.endDate,
-      status: r.status,
-      note: r.note || null,
-      wave: r.wave || 1,
-      waveName: r.waveName || `第${r.wave || 1}期`,
-    })),
-    ...cur.map((r: any) => ({
-      name: r.name,
-      startDate: r.startDate,
-      endDate: r.endDate,
-      status: r.status,
-      note: r.note || null,
-      wave: activeWave.value,
-      waveName: activeWaveName.value,
-    })),
+    ...others.map((r: any) => toPayloadItem(r, r.wave || 1, r.waveName || `第${r.wave || 1}期`)),
+    ...cur.map((r: any) => toPayloadItem(r, activeWave.value, activeWaveName.value)),
   ];
   reorderSaving.value = true;
   try {
@@ -396,29 +460,22 @@ function onDraftDrop(target: number) {
 async function save() {
   for (let i = 0; i < draft.value.length; i += 1) {
     const r = draft.value[i];
-    if (!r.name.trim()) return ElMessage.warning(`第 ${i + 1} 个阶段缺名称`);
+    if (!String(r.name || '').trim()) return ElMessage.warning(`第 ${i + 1} 个阶段缺名称`);
     if (!r.startDate || !r.endDate) return ElMessage.warning(`阶段「${r.name.trim()}」缺开始/结束日期`);
     if (diffDays(r.startDate, r.endDate) < 0) return ElMessage.warning(`阶段「${r.name.trim()}」的结束日不能早于开始日`);
   }
   const others = allItems.value.filter((x) => (x.wave || 1) !== activeWave.value);
+  const waveName = waveNameDraft.value.trim() || activeWaveName.value;
   const payload = [
-    ...others.map((r: any) => ({
-      name: r.name,
-      startDate: r.startDate,
-      endDate: r.endDate,
-      status: r.status,
-      note: r.note || null,
-      wave: r.wave || 1,
-      waveName: r.waveName || `第${r.wave || 1}期`,
-    })),
+    ...others.map((r: any) => toPayloadItem(r, r.wave || 1, r.waveName || `第${r.wave || 1}期`)),
     ...draft.value.map((r) => ({
       name: r.name.trim(),
       startDate: r.startDate,
       endDate: r.endDate,
       status: r.status,
-      note: r.note.trim() || null,
+      note: (r.note || '').trim() || null,
       wave: activeWave.value,
-      waveName: waveNameDraft.value.trim() || activeWaveName.value,
+      waveName,
     })),
   ];
   saving.value = true;
@@ -460,11 +517,13 @@ watch(
 .psc-dot.is-planned { background: #c0c4cc; }
 .psc-overdue { margin-left: 4px; padding: 0 6px; border-radius: 999px; background: #fef0f0; color: #f56c6c; font-style: normal; }
 .wave-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.wave-name-input { width: 120px; }
 .psc-list { display: flex; flex-direction: column; gap: 8px; }
 .psc-row { padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: #fff; }
 .psc-row.is-dragging { opacity: 0.6; }
 .psc-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.psc-drag { cursor: grab; color: #909399; display: inline-flex; }
+.psc-drag { cursor: grab; color: #909399; display: inline-flex; align-items: center; padding: 2px; flex-shrink: 0; }
+.psc-drag:active { cursor: grabbing; }
 .psc-no { width: 22px; text-align: center; color: #909399; font-size: 12px; }
 .psc-name { font-weight: 600; min-width: 80px; }
 .psc-range { font-size: 12px; color: #606266; }
@@ -478,6 +537,7 @@ watch(
 .psc-legend { font-size: 12px; margin-top: 4px; }
 .psc-edit { display: flex; flex-direction: column; gap: 8px; }
 .psc-edit-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.psc-edit-row.is-dragging { opacity: 0.6; }
 .pe-name { width: 140px; }
 .pe-date { width: 140px; }
 .pe-status { width: 100px; }

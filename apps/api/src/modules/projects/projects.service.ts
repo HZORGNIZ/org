@@ -1444,6 +1444,7 @@ export class ProjectsService {
 
   /** 是否可管理项目（管理员 / 项目负责人 OWNER / 主要关联部门负责人或共管人） */
   async canManage(projectId: string, userId: string) {
+    if (!userId) return false;
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
       include: {

@@ -2028,8 +2028,10 @@ const canAddMember = computed(() => project.value && auth.user && (auth.isAdmin 
 
 const canSettings = computed(() => auth.user && (auth.isAdmin || isOwner(auth.user.id) || isDeptLeaderOfProject.value));
 
-/** 排期计划可编辑：与后端 saveSchedule 同口径（系统管理员或项目负责人） */
-const canManageSchedule = computed(() => !!auth.user && (auth.isAdmin || project.value?.ownerId === auth.user.id));
+/** 排期计划可编辑：与后端 saveSchedule/canManage 同口径（管理员 / 项目负责人 / 关联部门负责人） */
+const canManageSchedule = computed(
+  () => !!auth.user && (auth.isAdmin || project.value?.ownerId === auth.user.id || isDeptLeaderOfProject.value),
+);
 
 /** 当前用户是否为该项目某个主要关联部门的负责人 */
 const isDeptLeaderOfProject = computed(

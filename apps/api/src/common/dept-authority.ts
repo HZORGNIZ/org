@@ -11,6 +11,8 @@ import { Prisma } from '@prisma/client';
 
 /** 我管辖的部门 where 片段（喂 department.findMany / count / findFirst） */
 export function ledDeptWhere(userId: string): Prisma.DepartmentWhereInput {
+  // Prisma `has` 不允许 undefined；缺 userId 时返回永假条件，避免 canManage 等路径 500
+  if (!userId) return { id: '__no_user__' };
   return { OR: [{ leaderId: userId }, { managerIds: { has: userId } }] };
 }
 
