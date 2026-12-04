@@ -386,6 +386,7 @@ export class DepartmentsService {
       where: { id },
       include: {
         leader: { select: { id: true, name: true } },
+        parent: { select: { id: true, name: true } },
         _count: { select: { projectLinks: true, members: true, docs: true, files: true, folders: true } },
       },
     });

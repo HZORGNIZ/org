@@ -2,8 +2,8 @@
   <div class="page" :class="{ embedded }">
     <div class="page-title" :class="{ 'title-embedded': embedded }">
       <span v-if="!embedded">部门管理</span>
-      <el-select v-if="switchable.length > 1" v-model="deptId" style="width: 200px" @change="loadDetail">
-        <el-option v-for="d in switchable" :key="d.id" :label="d.name" :value="d.id" />
+      <el-select v-if="switchable.length > 1" v-model="deptId" style="width: 260px" @change="loadDetail">
+        <el-option v-for="d in switchable" :key="d.id" :label="deptOptionLabel(d)" :value="d.id" />
       </el-select>
     </div>
 
@@ -11,22 +11,30 @@
       <div class="muted empty">暂无部门，请管理员在「管理后台 → 部门管理」中创建部门</div>
     </div>
 
-    <!-- 全部部门汇总（管理员/部门负责人可见，点卡片进入单个部门） -->
+    <!-- 全部部门汇总（管理员/部门负责人可见，点卡片进入单个部门）：一级在前，二级跟在其下 -->
     <div v-else-if="showAll" class="page-card">
       <div class="page-title all-head">
         <span class="all-title">全部部门（{{ deptList.length }}）</span>
-        <span class="muted">点击部门查看项目、成员、文档与文件</span>
+        <span class="muted">一级在前；二级跟在所属一级下，点击查看详情</span>
         <el-button text type="primary" size="small" @click="showAll = false">返回当前部门</el-button>
       </div>
       <div class="dept-grid">
         <div
-          v-for="d in deptList"
+          v-for="d in sortedDeptList"
           :key="d.id"
           class="dept-card"
-          :class="{ 'dept-card-on': d.id === deptId }"
+          :class="{ 'dept-card-on': d.id === deptId, 'dept-card-l2': !!d.parentId }"
           @click="openDept(d.id)"
         >
-          <div class="dept-card-name ellipsis">{{ d.name }}</div>
+          <div class="dept-card-name ellipsis">
+            <span v-if="d.parentId" class="dept-l2-mark">└</span>{{ d.name }}
+          </div>
+          <div class="dept-card-level">
+            <el-tag size="small" :type="d.parentId ? 'info' : 'primary'" effect="plain">
+              {{ d.parentId ? '二级' : '一级' }}
+            </el-tag>
+            <span v-if="d.parentId" class="muted dept-card-parent">归属：{{ d.parent?.name || '—' }}</span>
+          </div>
           <div class="muted dept-card-leader">负责人：{{ d.leader?.name || '未设置' }}</div>
           <div v-if="d.managerNames?.length" class="muted dept-card-leader">管理：{{ d.managerNames.join('、') }}</div>
           <div class="dept-card-stats">
@@ -44,12 +52,18 @@
       <div class="page-card">
         <div class="page-title dept-head">
           <div class="dept-name">{{ detail.department.name }}</div>
+          <el-tag size="small" :type="detail.department.parentId ? 'info' : 'primary'" effect="plain">
+            {{ detail.department.parentId ? '二级' : '一级' }}
+          </el-tag>
           <el-button v-if="switchable.length > 1" text type="primary" size="small" @click="showAll = true">
             全部部门
           </el-button>
           <el-tag v-if="detail.canManage" size="small" type="warning" effect="plain">我可管理</el-tag>
         </div>
         <div class="dept-meta muted">
+          <span v-if="detail.department.parent?.name || detail.department.parentId">
+            归属一级：{{ detail.department.parent?.name || deptParentOf(detail.department) || '—' }}
+          </span>
           <span>负责人：{{ detail.department.leader?.name || '未设置' }}</span>
           <span v-if="detail.department.managers?.length"
             >· 管理：<a
@@ -68,7 +82,7 @@
       </div>
 
       <el-tabs v-model="tab" class="page-card dept-tabs">
-        <el-tab-pane label="AI部门管理" name="ai-score" lazy>
+        <el-tab-pane label="部门评估" name="ai-score" lazy>
           <AiScorePanel mode="department" :department-id="deptId" />
         </el-tab-pane>
 
@@ -445,6 +459,7 @@ import DeptWorkBoard from '../components/DeptWorkBoard.vue';
 import DeptRetroPanel from '../components/DeptRetroPanel.vue';
 import DeptOrgChart from '../components/DeptOrgChart.vue';
 import AiScorePanel from '../components/AiScorePanel.vue';
+import { deptLabel, deptParentName, sortDeptsTree } from '../utils/dept-display';
 
 /** embedded：内嵌到「管理后台 → 部门管理」tab 时，隐藏自身页头文字（保留部门切换），由容器提供页面标题 */
 defineProps<{ embedded?: boolean }>();
@@ -482,6 +497,16 @@ const showAll = ref(false);
 const docCount = computed(() => docs.value.length);
 const fileCount = computed(() => detail.value?.department?._count?.files ?? 0);
 
+/** 全部部门卡片：一级在前，二级紧随其所属一级 */
+const sortedDeptList = computed(() => sortDeptsTree(deptList.value));
+
+function deptOptionLabel(d: any) {
+  return deptLabel(d);
+}
+function deptParentOf(d: any) {
+  return deptParentName(d) || '';
+}
+
 /** 项目行展开的成员名单（一次 detail 就已带回来，展开不再发请求） */
 const openProjects = ref<Set<string>>(new Set());
 function toggleProj(id: string) {
@@ -491,10 +516,13 @@ function toggleProj(id: string) {
   openProjects.value = next;
 }
 
-// 可切换的部门：管理员/部门负责人可看全部；普通成员仅自己所在部门
+// 可切换的部门：管理员/部门负责人可看全部；普通成员仅自己所在部门；下拉也按一级→二级排
 const switchable = computed(() => {
-  if (auth.isAdmin || auth.isDeptLeader) return deptList.value;
-  return deptList.value.filter((d) => d.id === auth.user?.departmentId);
+  const base =
+    auth.isAdmin || auth.isDeptLeader
+      ? deptList.value
+      : deptList.value.filter((d) => d.id === auth.user?.departmentId);
+  return sortDeptsTree(base);
 });
 
 async function loadDetail() {
@@ -831,9 +859,28 @@ onMounted(async () => {
   border-color: var(--el-color-primary);
   background: #f4f8ff;
 }
+.dept-card-l2 {
+  margin-left: 8px;
+  border-style: dashed;
+}
 .dept-card-name {
   font-size: 14px;
   font-weight: 600;
+}
+.dept-l2-mark {
+  color: #909399;
+  margin-right: 4px;
+  font-weight: 400;
+}
+.dept-card-level {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.dept-card-parent {
+  font-size: 12px;
 }
 .dept-card-leader {
   font-size: 12px;

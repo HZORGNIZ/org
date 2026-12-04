@@ -111,10 +111,28 @@ export class ProjectsService {
     };
   }
 
-  /** 把 ProjectDepartment 连接记录压平为部门数组（前端直接用 p.departments = [{id,name}]） */
+  /** 项目关联部门查询字段：二级带上一级 parent，前端可展示「一级 / 二级」 */
+  private static readonly DEPT_LINK_SELECT = {
+    id: true,
+    name: true,
+    parentId: true,
+    parent: { select: { id: true, name: true } },
+  } as const;
+
+  /** 把 ProjectDepartment 连接记录压平为部门数组（含 parentId/parentName） */
   private flatten(p: any) {
     if (Array.isArray(p.departments)) {
-      p.departments = p.departments.map((l: any) => l.department).filter(Boolean);
+      p.departments = p.departments
+        .map((l: any) => {
+          const d = l?.department;
+          if (!d) return null;
+          return {
+            ...d,
+            parentId: d.parentId ?? d.parent?.id ?? null,
+            parentName: d.parent?.name ?? null,
+          };
+        })
+        .filter(Boolean);
     }
     // 加签人压平：reviewer 只留 id/name，前端直接渲染名单与状态
     if (Array.isArray(p.coReviews)) {
@@ -175,7 +193,7 @@ export class ProjectsService {
       },
       include: {
         owner: { select: { id: true, name: true } },
-        departments: { select: { department: { select: { id: true, name: true } } } },
+        departments: { select: { department: { select: { ...ProjectsService.DEPT_LINK_SELECT } } } },
         // 带上成员姓名：项目管理页顶部搜索按成员名模糊匹配项目用（无姓名则前端搜不了人）
         members: { select: { userId: true, role: true, user: { select: { id: true, name: true } } } },
         _count: { select: { tasks: true, members: true } },
@@ -242,7 +260,13 @@ export class ProjectsService {
       include: {
         owner: { select: { id: true, name: true, avatar: true } },
         approver: { select: { id: true, name: true } },
-        departments: { select: { department: { select: { id: true, name: true, leaderId: true, managerIds: true } } } },
+        departments: {
+          select: {
+            department: {
+              select: { ...ProjectsService.DEPT_LINK_SELECT, leaderId: true, managerIds: true },
+            },
+          },
+        },
         members: { include: { user: { select: { id: true, name: true, avatar: true } } } },
         boards: {
           include: {
@@ -1081,7 +1105,7 @@ export class ProjectsService {
       include: {
         owner: { select: { id: true, name: true } },
         approver: { select: { id: true, name: true } },
-        departments: { select: { department: { select: { id: true, name: true } } } },
+        departments: { select: { department: { select: { ...ProjectsService.DEPT_LINK_SELECT } } } },
         milestones: { orderBy: { dueDate: 'asc' } },
         coReviews: { include: { reviewer: { select: { id: true, name: true } } } },
         _count: { select: { tasks: true } },
@@ -1098,7 +1122,7 @@ export class ProjectsService {
       include: {
         owner: { select: { id: true, name: true } },
         approver: { select: { id: true, name: true } },
-        departments: { select: { department: { select: { id: true, name: true } } } },
+        departments: { select: { department: { select: { ...ProjectsService.DEPT_LINK_SELECT } } } },
         coReviews: { include: { reviewer: { select: { id: true, name: true } } } },
         _count: { select: { tasks: true } },
       },
@@ -1945,7 +1969,13 @@ export class ProjectsService {
       select: {
         id: true, name: true, confidential: true, ownerId: true,
         members: { select: { userId: true } },
-        departments: { select: { department: { select: { id: true, name: true, leaderId: true, managerIds: true, sortOrder: true } } } },
+        departments: {
+          select: {
+            department: {
+              select: { ...ProjectsService.DEPT_LINK_SELECT, leaderId: true, managerIds: true, sortOrder: true },
+            },
+          },
+        },
       },
     });
     if (!project) throw new NotFoundException('项目不存在');

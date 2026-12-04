@@ -62,7 +62,7 @@
           <el-tag v-if="p.status === 'PENDING'" size="small" type="warning" effect="plain" class="status-tag">待审批</el-tag>
           <el-tag v-else-if="p.status === 'REJECTED'" size="small" type="danger" effect="plain" class="status-tag">已驳回</el-tag>
         </div>
-        <div v-if="p.departments?.length" class="proj-dept muted">{{ p.departments.map((d: any) => d.name).join('、') }}</div>
+        <div v-if="p.departments?.length" class="proj-dept muted">{{ projectDeptText(p) }}</div>
         <div class="proj-desc ellipsis-2">{{ p.description || '暂无描述' }}</div>
         <div class="proj-meta muted">
           <span>{{ p._count?.tasks || 0 }} 个任务</span>
@@ -143,7 +143,7 @@
         </el-form-item>
         <el-form-item label="主要关联部门（可多个）">
           <el-select v-model="createForm.departmentIds" multiple collapse-tags placeholder="选择部门（可选）" style="width: 100%">
-            <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+            <el-option v-for="d in departmentsSorted" :key="d.id" :label="deptTitleOf(d)" :value="d.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="关联钉钉群（可选，AI 从此群自动总结项目进展）">
@@ -227,6 +227,7 @@ import { projectsApi, departmentsApi, documentsApi } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { isUpdateToday, updateDate } from '../utils/format';
 import { isTouchDevice, useUpdateMerge } from '../utils/useUpdateMerge';
+import { deptLabel, sortDeptsTree } from '../utils/dept-display';
 import ConvertTaskDialog from '../components/ConvertTaskDialog.vue';
 
 const router = useRouter();
@@ -234,8 +235,18 @@ const auth = useAuthStore();
 const projects = ref<any[]>([]);
 const loading = ref(false);
 const departments = ref<any[]>([]);
-/** 部门 chips 选中（按主部门名过滤，'' = 全部） */
+/** 部门下拉/分组顺序：一级在前，二级跟在所属一级下 */
+const departmentsSorted = computed(() => sortDeptsTree(departments.value));
+const deptById = computed(() => new Map(departments.value.map((d) => [d.id, d])));
+/** 部门 chips 选中（按主部门展示名过滤，'' = 全部） */
 const sideFilter = ref('');
+function projectDeptText(p: any) {
+  const dict = deptById.value;
+  return (p.departments || []).map((d: any) => deptLabel(d, dict)).filter(Boolean).join('、');
+}
+function deptTitleOf(d: any) {
+  return deptLabel(d, deptById.value);
+}
 // 视图：进行中 / 待我审批 / 我的申请 / 已存档 / 回收站（后三者均不显示在首页与进行中列表）
 const viewMode = ref<'active' | 'pending' | 'mine' | 'archived' | 'trash'>('active');
 const archivedCount = ref(0);
@@ -314,21 +325,24 @@ function relDate(s?: string): string {
   return `${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
 }
 
-const displayGroups = computed(() => {
-  const base = shownProjects.value;
-  if (viewMode.value === 'trash') return [{ title: '', projects: base }];
-  const order: string[] = departments.value.map((d) => d.name).filter(Boolean);
+/** 按一级→二级顺序建分组标题；二级标题带「一级 / 二级」 */
+function buildDeptGroups(list: any[]) {
+  const dict = deptById.value;
+  const order: string[] = departmentsSorted.value.map((d) => deptLabel(d, dict)).filter(Boolean);
   const rank = new Map(order.map((n, i) => [n, i]));
   const buckets = new Map<string, any[]>();
   const unclassified: any[] = [];
-  for (const p of base) {
-    const names: string[] = (p.departments || []).map((d: any) => d.name).filter(Boolean);
-    if (!names.length) {
+  for (const p of list) {
+    const labels: string[] = (p.departments || []).map((d: any) => deptLabel(d, dict)).filter(Boolean);
+    if (!labels.length) {
       unclassified.push(p);
       continue;
     }
-    // 主部门：组织架构顺序最靠前；不在字典里的部门（极端情况）按名字兜底排到最后
-    const primary = names.reduce((best, n) => ((rank.get(n) ?? Number.MAX_SAFE_INTEGER) < (rank.get(best) ?? Number.MAX_SAFE_INTEGER) ? n : best), names[0]);
+    // 主部门：组织架构顺序最靠前；不在字典里的部门按名字兜底排到最后
+    const primary = labels.reduce(
+      (best, n) => ((rank.get(n) ?? Number.MAX_SAFE_INTEGER) < (rank.get(best) ?? Number.MAX_SAFE_INTEGER) ? n : best),
+      labels[0],
+    );
     if (!buckets.has(primary)) {
       buckets.set(primary, []);
       if (!rank.has(primary)) {
@@ -340,6 +354,13 @@ const displayGroups = computed(() => {
   }
   const groups = order.filter((n) => buckets.get(n)?.length).map((n) => ({ title: n, projects: buckets.get(n)! }));
   if (unclassified.length) groups.push({ title: '未归类', projects: unclassified });
+  return groups;
+}
+
+const displayGroups = computed(() => {
+  const base = shownProjects.value;
+  if (viewMode.value === 'trash') return [{ title: '', projects: base }];
+  const groups = buildDeptGroups(base);
   if (sideFilter.value) return groups.filter((g) => g.title === sideFilter.value);
   return groups;
 });
@@ -347,29 +368,7 @@ const displayGroups = computed(() => {
 /** 左侧导航数据源：基于「未过滤」的完整分组（否则选中某部门后其余项计数会消失） */
 const allGroups = computed(() => {
   if (viewMode.value === 'trash') return [{ title: '', projects: shownProjects.value }];
-  const order: string[] = departments.value.map((d) => d.name).filter(Boolean);
-  const rank = new Map(order.map((n, i) => [n, i]));
-  const buckets = new Map<string, any[]>();
-  const unclassified: any[] = [];
-  for (const p of shownProjects.value) {
-    const names: string[] = (p.departments || []).map((d: any) => d.name).filter(Boolean);
-    if (!names.length) {
-      unclassified.push(p);
-      continue;
-    }
-    const primary = names.reduce((best, n) => ((rank.get(n) ?? Number.MAX_SAFE_INTEGER) < (rank.get(best) ?? Number.MAX_SAFE_INTEGER) ? n : best), names[0]);
-    if (!buckets.has(primary)) {
-      buckets.set(primary, []);
-      if (!rank.has(primary)) {
-        rank.set(primary, order.length);
-        order.push(primary);
-      }
-    }
-    buckets.get(primary)!.push(p);
-  }
-  const groups = order.filter((n) => buckets.get(n)?.length).map((n) => ({ title: n, projects: buckets.get(n)! }));
-  if (unclassified.length) groups.push({ title: '未归类', projects: unclassified });
-  return groups;
+  return buildDeptGroups(shownProjects.value);
 });
 
 /** 左侧导航项：全部 + 各部门 + 未归类，带项目数徽标 */

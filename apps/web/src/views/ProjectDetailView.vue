@@ -41,7 +41,7 @@
               type="success"
               effect="plain"
             >
-              {{ d.name }}
+              {{ deptTitleOf(d) }}
             </el-tag>
           </div>
           <!-- 页头只保留一行：负责人/成员/介绍已移到概览底部「项目信息」折叠区（默认收起） -->
@@ -964,7 +964,7 @@
         </el-form-item>
         <el-form-item label="主要关联部门（可多个；关联部门负责人可查看本项目文档）">
           <el-select v-model="editForm.departmentIds" multiple collapse-tags placeholder="未关联部门" style="width: 100%">
-            <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+            <el-option v-for="d in departmentsSorted" :key="d.id" :label="deptTitleOf(d)" :value="d.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="关联钉钉群（AI 从此群自动总结项目进展）">
@@ -1226,6 +1226,7 @@ import { useAuthStore } from '../stores/auth';
 import { TASK_PRIORITY, TASK_STATUS, fmt, isToday, updateDate, updateDay } from '../utils/format';
 import { isTouchDevice, useUpdateMerge } from '../utils/useUpdateMerge';
 import { docTypeMeta, docTypeOptions } from '../utils/doc-types';
+import { deptLabel, sortDeptsTree } from '../utils/dept-display';
 import MarkdownView from '../components/MarkdownView.vue';
 import RetrospectivesView from './RetrospectivesView.vue';
 import DocumentSpace from '../components/DocumentSpace.vue';
@@ -1287,6 +1288,11 @@ const refreshing = ref(false);
 const newMemberId = ref('');
 const positions = ref<string[]>([]);
 const departments = ref<any[]>([]);
+const departmentsSorted = computed(() => sortDeptsTree(departments.value));
+const deptById = computed(() => new Map(departments.value.map((d) => [d.id, d])));
+function deptTitleOf(d: any) {
+  return deptLabel(d, deptById.value);
+}
 const boardCreating = ref(false);
 const saving = ref(false);
 const summarizing = ref(false);
