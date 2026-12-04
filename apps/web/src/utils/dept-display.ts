@@ -10,20 +10,37 @@ export type DeptLike = {
   createdAt?: string | null;
 };
 
+/** 用部门字典补全 parentId / parent / parentName（项目接口偶发缺上级时仍能显示一级） */
+export function resolveDept(d: DeptLike | null | undefined, byId?: Map<string, DeptLike>): DeptLike | null {
+  if (!d) return null;
+  const full = d.id && byId?.get(d.id);
+  if (!full) return d;
+  return {
+    ...full,
+    ...d,
+    name: d.name || full.name,
+    parentId: d.parentId ?? full.parentId ?? null,
+    parent: d.parent ?? full.parent ?? null,
+    parentName: d.parentName ?? full.parent?.name ?? full.parentName ?? null,
+  };
+}
+
 /** 二级部门的一级名称（API parent / 压平 parentName / 字典反查） */
 export function deptParentName(d: DeptLike | null | undefined, byId?: Map<string, DeptLike>): string | null {
-  if (!d) return null;
-  const fromParent = d.parent?.name || d.parentName || null;
+  const resolved = resolveDept(d, byId) || d;
+  if (!resolved) return null;
+  const fromParent = resolved.parent?.name || resolved.parentName || null;
   if (fromParent) return fromParent;
-  if (d.parentId && byId?.has(d.parentId)) return byId.get(d.parentId)!.name || null;
+  if (resolved.parentId && byId?.has(resolved.parentId)) return byId.get(resolved.parentId)!.name || null;
   return null;
 }
 
 /** 展示名：一级=本名；二级=「一级 / 二级」 */
 export function deptLabel(d: DeptLike | null | undefined, byId?: Map<string, DeptLike>): string {
-  if (!d?.name) return '';
-  const parent = deptParentName(d, byId);
-  return parent ? `${parent} / ${d.name}` : d.name;
+  const resolved = resolveDept(d, byId) || d;
+  if (!resolved?.name) return '';
+  const parent = deptParentName(resolved, byId);
+  return parent ? `${parent} / ${resolved.name}` : resolved.name;
 }
 
 /** 按「一级 → 其下二级」排序；同级保持原 sortOrder/createdAt 顺序 */

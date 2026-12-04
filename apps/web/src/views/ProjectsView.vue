@@ -62,7 +62,15 @@
           <el-tag v-if="p.status === 'PENDING'" size="small" type="warning" effect="plain" class="status-tag">待审批</el-tag>
           <el-tag v-else-if="p.status === 'REJECTED'" size="small" type="danger" effect="plain" class="status-tag">已驳回</el-tag>
         </div>
-        <div v-if="p.departments?.length" class="proj-dept muted">{{ projectDeptText(p) }}</div>
+        <div v-if="p.departments?.length" class="proj-dept">
+          <el-tag
+            v-for="d in p.departments"
+            :key="d.id"
+            size="small"
+            type="info"
+            effect="plain"
+          >{{ deptTitleOf(d) }}</el-tag>
+        </div>
         <div class="proj-desc ellipsis-2">{{ p.description || '暂无描述' }}</div>
         <div class="proj-meta muted">
           <span>{{ p._count?.tasks || 0 }} 个任务</span>
@@ -240,10 +248,6 @@ const departmentsSorted = computed(() => sortDeptsTree(departments.value));
 const deptById = computed(() => new Map(departments.value.map((d) => [d.id, d])));
 /** 部门 chips 选中（按主部门展示名过滤，'' = 全部） */
 const sideFilter = ref('');
-function projectDeptText(p: any) {
-  const dict = deptById.value;
-  return (p.departments || []).map((d: any) => deptLabel(d, dict)).filter(Boolean).join('、');
-}
 function deptTitleOf(d: any) {
   return deptLabel(d, deptById.value);
 }
@@ -673,8 +677,9 @@ function unlinkGroup() {
 }
 
 onMounted(async () => {
-  load();
+  // 先拉部门字典再拉项目：分组/卡片要用一级归属补全二级部门名
   departments.value = await departmentsApi.list().catch(() => []);
+  await load();
 });
 </script>
 
@@ -800,9 +805,10 @@ onMounted(async () => {
   font-size: 12px;
 }
 .proj-dept {
-  font-size: 12px;
-  margin-top: 4px;
-  color: #909399;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
 }
 .proj-desc {
   font-size: 13px;
