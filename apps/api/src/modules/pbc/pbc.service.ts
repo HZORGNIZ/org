@@ -1279,7 +1279,7 @@ export class PbcService {
       throw new BadRequestException('请先提交本月 PBC 计划并进入审批后再自评');
     }
     if (row.reviewStatus === 'LEADER_DONE') throw new BadRequestException('该月考核已由上级评分定稿，不能再修改自评');
-    // 自评不限时：历史月份随时可补录、可修改（原「月末 3 天 ~ 次月 5 号」窗口只作提示，不再拦截）
+    // 自评不限时：历史月份随时可补录、可修改（原定节奏「月底最后一天 ~ 次月 5 号」只作提示，不再拦截）
     const selfActor = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
     const sw = this.selfReviewWindow(m, selfActor?.role === 'ADMIN');
     const inputByIdx = new Map<number, PbcScoreInput>();
@@ -1735,12 +1735,13 @@ export class PbcService {
   }
 
   /**
-   * 自评窗口（仅作参考提示，不再用于拦截）：某月 M 的「原定自评期」= M 的月末 3 天 ~ M+1 的前 5 天。
-   * windowText 形如 '2026-1029 ~ 2026-1105'。自评已改为不限时，任何月份都能提交/修改。
+   * 自评窗口（仅作参考提示，不再用于拦截）：某月 M 的「原定自评期」= M 的最后一天 ~ M+1 的前 5 天。
+   * windowText 形如 '2026-1031 ~ 2026-1105'。自评已改为不限时，任何月份都能提交/修改；
+   * 催办与异常检测按此窗口收口，月中不催。
    */
   private selfReviewWindow(m: string, isAdmin: boolean): { open: boolean; windowText: string } {
     const mp = this.monthParts(m);
-    const startDay = Math.max(1, mp.lastDay - 2);
+    const startDay = mp.lastDay;
     const ny = mp.mo === 12 ? mp.y + 1 : mp.y;
     const nmo = mp.mo === 12 ? 1 : mp.mo + 1;
     const pad = (n: number) => String(n).padStart(2, '0');

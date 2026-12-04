@@ -253,7 +253,7 @@ export class AiMgmtService {
         {
           id: 'pbc_chase_self',
           name: 'PBC 催自评（发群）',
-          description: '按所选部门群/项目群/提醒群，定时发送未自评名单（文案可在 AI管理PBC 定制）',
+          description: '按所选部门群/项目群/提醒群，定时发送未自评名单（月底最后一天起才发；文案可在 AI管理PBC 定制）',
           editable: true,
           canRun: true,
           freq: 'daily' as JobFreq,

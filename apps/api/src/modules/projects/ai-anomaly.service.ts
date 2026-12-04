@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
-import { beijingMondayOf, fmtBeijingDate } from '../../common/beijing-time';
+import { beijingMondayOf, fmtBeijingDate, isPbcSelfReviewDue } from '../../common/beijing-time';
 import { PrismaService } from '../../common/prisma.service';
 import { diagnoseSchedule } from '../ai-mgmt/schedule-diagnose';
 
@@ -195,16 +195,19 @@ export class AiAnomalyService {
     const missingWeekly: Array<{ userId: string; name: string }> = [];
     const missingPbcPlan: Array<{ userId: string; name: string }> = [];
     const missingPbcSelf: Array<{ userId: string; name: string }> = [];
+    // 自评催办/异常：仅月最后一天起（至次月 5 日）；月中不算待自评异常
+    const selfDue = isPbcSelfReviewDue(today, month);
 
     const memberStats = members.map((m) => {
       const overdue = overdueTasks.filter((t) => t.assigneeId === m.id).length;
       const wroteDaily = dailyOwnerIds.has(m.id);
       const wroteWeekly = weeklyOwnerIds.has(m.id);
       const flags = this.pbcFlags(pbcByUser.get(m.id) || null);
+      const selfMissingNow = selfDue && flags.selfMissing;
       if (this.isWorkday(today) && !wroteDaily) missingDaily.push({ userId: m.id, name: m.name });
       if (!wroteWeekly) missingWeekly.push({ userId: m.id, name: m.name });
       if (flags.planMissing) missingPbcPlan.push({ userId: m.id, name: m.name });
-      if (flags.selfMissing) missingPbcSelf.push({ userId: m.id, name: m.name });
+      if (selfMissingNow) missingPbcSelf.push({ userId: m.id, name: m.name });
       return {
         userId: m.id,
         name: m.name,
@@ -212,7 +215,7 @@ export class AiAnomalyService {
         missingDaily: this.isWorkday(today) && !wroteDaily,
         missingWeekly: !wroteWeekly,
         pbcPlanMissing: flags.planMissing,
-        pbcSelfMissing: flags.selfMissing,
+        pbcSelfMissing: selfMissingNow,
       };
     });
 
@@ -496,7 +499,7 @@ export class AiAnomalyService {
         message: `${month} PBC 月计划未填或未提交`,
         tabHint: 'pbc',
       });
-    } else if (flags.selfMissing) {
+    } else if (flags.selfMissing && isPbcSelfReviewDue(today, month)) {
       items.push({
         code: 'MY_PBC_SELF',
         category: 'pbc',
@@ -608,7 +611,7 @@ export class AiAnomalyService {
       pbc: {
         month,
         planMissing: flags.planMissing,
-        selfMissing: flags.selfMissing,
+        selfMissing: flags.selfMissing && isPbcSelfReviewDue(today, month),
         status: flags.status,
         reviewStatus: flags.reviewStatus,
       },

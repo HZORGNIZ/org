@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { fmtBeijingDate } from '../../common/beijing-time';
+import { fmtBeijingDate, isPbcSelfReviewDue } from '../../common/beijing-time';
 import { CurrentUserPayload } from '../../common/current-user.decorator';
 import { PrismaService } from '../../common/prisma.service';
 import { AiService } from '../ai/ai.service';
@@ -854,6 +854,14 @@ export class AiPbcAdminService {
   async runScheduledChase(kind: 'plan' | 'self', opts?: { manual?: boolean }) {
     const s = await this.getChaseSettings(kind);
     if (!opts?.manual && !s.enabled) return { skipped: true, reason: '未开启', groupSent: 0, groupTotal: 0 };
+    // 催自评：仅月底最后一天起（至次月 5 日）；月中定时任务直接跳过，避免过早催办
+    if (kind === 'self' && !opts?.manual) {
+      const today = fmtBeijingDate(new Date());
+      const month = today.slice(0, 7);
+      if (!isPbcSelfReviewDue(today, month)) {
+        return { skipped: true, reason: '未到自评催办窗口（月底最后一天起）', groupSent: 0, groupTotal: 0, month };
+      }
+    }
     const me = { id: 'system', name: '系统定时', email: '', role: 'ADMIN' } as CurrentUserPayload;
     const r = await this.remindBatch(me, {
       kind,

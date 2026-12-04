@@ -285,7 +285,7 @@
             :closable="false"
             show-icon
             title="自评不限时间"
-            :description="`原定自评期为 ${selfReviewWindow || '月末 3 天 ~ 次月 5 号'}，已过仍可补录或修改；提交后由打分上级复核，最终得分以复核结果为准。`"
+            :description="`原定自评期为 ${selfReviewWindow || '月底最后一天 ~ 次月 5 号'}，已过仍可补录或修改；提交后由打分上级复核，最终得分以复核结果为准。`"
           />
           <el-alert
             v-if="!canSelfReview && reviewStatus !== 'LEADER_DONE'"

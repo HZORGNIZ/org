@@ -54,6 +54,45 @@ export function beijingMondayDate(d: Date): string {
   return fmtBeijingDate(beijingMondayOf(d));
 }
 
+/** 某月（YYYY-MM）最后一天（1–31） */
+export function beijingMonthLastDay(monthYm: string): number {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(monthYm || '').trim());
+  if (!m) return 28;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  return new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
+/**
+ * PBC 自评催办/异常窗口：月 M 的最后一天 ~ 次月 5 日（含）。
+ * 月中不催、不判「待自评」异常；可随时补录自评，仅节奏提示与提醒收口。
+ */
+export function pbcSelfReviewWindow(monthYm: string): { start: string; end: string; lastDay: number } {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(monthYm || '').trim());
+  if (!m) {
+    const today = fmtBeijingDate(new Date());
+    return { start: today, end: today, lastDay: 1 };
+  }
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const lastDay = beijingMonthLastDay(monthYm);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const start = `${m[1]}-${m[2]}-${pad(lastDay)}`;
+  const ny = mo === 12 ? y + 1 : y;
+  const nmo = mo === 12 ? 1 : mo + 1;
+  const end = `${ny}-${pad(nmo)}-05`;
+  return { start, end, lastDay };
+}
+
+/** 今天（北京 YYYY-MM-DD）是否已到指定月 PBC 的自评催办/异常窗口 */
+export function isPbcSelfReviewDue(todayYmd: string, monthYm?: string): boolean {
+  const today = String(todayYmd || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return false;
+  const month = (monthYm || today.slice(0, 7)).trim();
+  const { start, end } = pbcSelfReviewWindow(month);
+  return today >= start && today <= end;
+}
+
 /**
  * 中文周次标注：'{M}月第{N}周'，按北京墙钟计算
  * N = 该 ISO 周周一所在自然月的第几个自然周（周一日期落在哪个月就是哪月）

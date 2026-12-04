@@ -959,7 +959,7 @@ export const pbcApi = {
       /** 是否可编辑自评（不限时间；仅定稿后为 false），等价于 canSelfReview，语义更明确 */
       selfReviewEditable: boolean;
       canLeaderReview: boolean;
-      // ---- 时间窗口（计划=当月1~10号；自评窗口仅作「原定节奏」参考，不再阻断） ----
+      // ---- 时间窗口（自评原定节奏=月底最后一天~次月5号，仅提示/催办用，不再阻断提交） ----
       planWindowOpen: boolean;
       planWindowHint: string;
       selfReviewWindowOpen: boolean;
