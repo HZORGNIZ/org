@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <div class="page-title">AI资讯中心</div>
+    <div class="page-title">资讯中心</div>
 
     <!-- 大 tab 收三类沉淀内容：知识库 / SOP / 资讯；与地址栏 ?tab= 同步（旧路由与站内深链按此直达对应页签） -->
     <el-tabs v-model="tab" class="dc-tabs" @tab-change="onTabChange">

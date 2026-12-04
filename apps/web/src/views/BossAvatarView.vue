@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <div class="page-title">老板AI分身</div>
+    <div class="page-title">老板分身</div>
     <div class="muted tip">
       管理员专属：日程管理 + 会议纪要收录（供后续分身训练与 AI 速览）。
       团队来公司请用

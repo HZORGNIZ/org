@@ -1,7 +1,7 @@
 <template>
   <div class="page">
     <div class="page-title">
-      AI管理工作台
+      管理工作台
       <el-button text type="primary" :loading="loading" @click="reload">刷新</el-button>
     </div>
 

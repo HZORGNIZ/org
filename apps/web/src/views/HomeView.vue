@@ -27,7 +27,7 @@
         <span class="dash-label">本月工时</span>
         <b class="dash-num">{{ hoursStat.monthHours }}<i>h</i></b>
       </button>
-      <button type="button" class="dash-cell" title="去个人AI工作台写今日日报" @click="goDaily">
+      <button type="button" class="dash-cell" title="去个人工作台写今日日报" @click="goDaily">
         <span class="dash-label">今日日报</span>
         <b class="dash-num" :class="{ danger: !hoursStat.todaySubmitted }">{{ hoursStat.todaySubmitted ? '已写' : '未写' }}</b>
       </button>
@@ -897,20 +897,20 @@ const broadcastDur = computed(() => {
 // 底部功能入口：按场景分组，避免十余个入口平铺造成功能区难以辨识
 const quickGroups = computed(() => [
   {
-    title: '个人AI工作台',
+    title: '个人工作台',
     items: [
       { label: '任务', icon: 'List', path: '/tasks', color: '#428bff', bg: '#ecf5ff' },
-      { label: 'AI项目管理', icon: 'FolderOpened', path: '/projects', color: '#1b4fa8', bg: '#ecf5ff' },
+      { label: '项目管理', icon: 'FolderOpened', path: '/projects', color: '#1b4fa8', bg: '#ecf5ff' },
       { label: '任务看板', icon: 'Grid', path: '/tasks?tab=board', color: '#428bff', bg: '#ecf5ff' },
       { label: '写日报', icon: 'Document', path: '/reports?tab=daily', color: '#67c23a', bg: '#f0f9eb' },
-      { label: 'AI会议管理', icon: 'ChatDotSquare', path: '/meetings', color: '#1b4fa8', bg: '#ecf5ff' },
+      { label: '会议管理', icon: 'ChatDotSquare', path: '/meetings', color: '#1b4fa8', bg: '#ecf5ff' },
       { label: '到岗预约', icon: 'Calendar', path: '/office-visits', color: '#67c23a', bg: '#f0f9eb' },
     ],
   },
   {
     title: '团队协作',
     items: [
-      { label: 'AI部门管理', icon: 'OfficeBuilding', path: deptPath.value, color: '#67c23a', bg: '#f0f9eb' },
+      { label: '部门管理', icon: 'OfficeBuilding', path: deptPath.value, color: '#67c23a', bg: '#f0f9eb' },
       { label: 'SOP', icon: 'Collection', path: '/sops', color: '#e6a23c', bg: '#fdf6ec' },
       { label: '知识库', icon: 'Notebook', path: '/knowledge', color: '#428bff', bg: '#ecf5ff' },
       { label: '行业资讯', icon: 'Promotion', path: '/news', color: '#f56c6c', bg: '#fef0f0' },
@@ -922,7 +922,7 @@ const quickGroups = computed(() => [
         {
           title: '系统管理',
           items: [
-            { label: '老板AI分身', icon: 'Avatar', path: '/boss', color: '#67c23a', bg: '#f0f9eb' },
+            { label: '老板分身', icon: 'Avatar', path: '/boss', color: '#67c23a', bg: '#f0f9eb' },
             { label: '管理后台配置', icon: 'Setting', path: '/admin', color: '#909399', bg: '#f4f4f5' },
             { label: '大模型调用', icon: 'Cpu', path: '/ai-calls', color: '#428bff', bg: '#ecf5ff' },
           ],

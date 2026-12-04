@@ -1,7 +1,7 @@
 <template>
   <div class="page" :class="{ embedded }">
     <div class="page-title" :class="{ 'title-embedded': embedded }">
-      <span v-if="!embedded">AI部门管理</span>
+      <span v-if="!embedded">部门管理</span>
       <el-select v-if="switchable.length > 1" v-model="deptId" style="width: 200px" @change="loadDetail">
         <el-option v-for="d in switchable" :key="d.id" :label="d.name" :value="d.id" />
       </el-select>

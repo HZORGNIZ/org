@@ -1,7 +1,7 @@
 <template>
   <div class="page">
     <div class="page-title-row">
-      <div class="page-title">个人AI工作台</div>
+      <div class="page-title">个人工作台</div>
       <el-button v-if="canViewTeam" size="small" plain type="primary" @click="goCompanyWeekly">
         <el-icon><DocumentCopy /></el-icon>&nbsp;公司/部门周报聚合
       </el-button>

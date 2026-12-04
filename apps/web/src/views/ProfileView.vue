@@ -23,11 +23,11 @@
           <span class="muted">全员可预约来公司时间</span>
         </button>
         <button type="button" class="plink" @click="router.push('/reports')">
-          <span class="plink-label">个人AI工作台</span>
+          <span class="plink-label">个人工作台</span>
           <span class="muted">待办 / 日报 / 周报</span>
         </button>
         <button type="button" class="plink" @click="router.push('/meetings')">
-          <span class="plink-label">AI会议管理</span>
+          <span class="plink-label">会议管理</span>
           <span class="muted">我的会议与活动</span>
         </button>
       </div>

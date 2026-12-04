@@ -15,32 +15,32 @@
           <el-icon><HomeFilled /></el-icon><span>首页</span>
         </el-menu-item>
         <el-menu-item index="/reports">
-          <el-icon><Document /></el-icon><span>个人AI工作台</span>
+          <el-icon><Document /></el-icon><span>个人工作台</span>
         </el-menu-item>
         <el-menu-item index="/projects">
-          <el-icon><FolderOpened /></el-icon><span>AI项目管理</span>
+          <el-icon><FolderOpened /></el-icon><span>项目管理</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin || auth.isDeptLeader" index="/departments">
-          <el-icon><OfficeBuilding /></el-icon><span>AI部门管理</span>
+          <el-icon><OfficeBuilding /></el-icon><span>部门管理</span>
         </el-menu-item>
         <!-- 到岗预约：全员可见；开放时段由管理员/部门负责人填写，成员点「我要预约」 -->
         <el-menu-item index="/office-visits">
           <el-icon><Calendar /></el-icon><span>到岗预约</span>
         </el-menu-item>
         <el-menu-item index="/meetings">
-          <el-icon><ChatDotSquare /></el-icon><span>AI会议管理</span>
+          <el-icon><ChatDotSquare /></el-icon><span>会议管理</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/boss">
-          <el-icon><Avatar /></el-icon><span>老板AI分身</span>
+          <el-icon><Avatar /></el-icon><span>老板分身</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/ai-mgmt">
-          <el-icon><Cpu /></el-icon><span>AI管理工作台</span>
+          <el-icon><Cpu /></el-icon><span>管理工作台</span>
         </el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/mgmt">
           <el-icon><Finished /></el-icon><span>真人管理工作台</span>
         </el-menu-item>
         <el-menu-item index="/data-center">
-          <el-icon><Notebook /></el-icon><span>AI资讯中心</span>
+          <el-icon><Notebook /></el-icon><span>资讯中心</span>
         </el-menu-item>
         <el-menu-item index="/dashboard">
           <el-icon><DataAnalysis /></el-icon><span>数据看板</span>
@@ -236,8 +236,8 @@ async function submitPwd() {
 // 移动端底部导航：高频直达 5 项；消息入口保留顶部铃铛（避免重复），低频入口（项目/看板/复盘/知识库等）在首页底部快捷入口
 const tabs: { path: string; label: string; icon: string; tab?: string }[] = [
   { path: '/', label: '首页', icon: 'HomeFilled' },
-  { path: '/reports', label: '个人AI', icon: 'Document' },
-  { path: '/projects', label: 'AI项目', icon: 'FolderOpened' },
+  { path: '/reports', label: '工作台', icon: 'Document' },
+  { path: '/projects', label: '项目', icon: 'FolderOpened' },
   { path: '/data-center', label: '资讯', icon: 'Notebook', tab: 'sops' },
   { path: '/profile', label: '我的', icon: 'User' },
 ];
